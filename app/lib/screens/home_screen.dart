@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import '../data/budget_repository.dart';
 import '../data/db_scope.dart';
 import '../data/models.dart';
-import '../services/android_ime_guard.dart';
 import '../widgets/account_form_dialog.dart';
 import '../widgets/insights_card.dart';
 import 'transaction_form_screen.dart';
@@ -627,16 +626,7 @@ class _DailyBudgetDialogState extends State<_DailyBudgetDialog> {
         children: [
           TextField(
             controller: _limitCtrl,
-            autocorrect: false,
-            enableSuggestions: false,
-            enableIMEPersonalizedLearning: false,
-            enableInlinePrediction: false,
-            smartDashesType: SmartDashesType.disabled,
-            smartQuotesType: SmartQuotesType.disabled,
-            inputFormatters: [
-              AntiResurrectionInputFormatter.forController(_limitCtrl),
-            ],
-            decoration: const InputDecoration(
+                        decoration: const InputDecoration(
               labelText: 'Daily Limit (RM)',
               prefixText: 'RM ',
               border: OutlineInputBorder(),

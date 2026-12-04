@@ -6,7 +6,6 @@ import 'package:material_ui/material_ui.dart';
 import '../data/budget_repository.dart';
 import '../data/db_scope.dart';
 import '../data/models.dart';
-import '../services/android_ime_guard.dart';
 import '../services/notification_alert_service.dart';
 
 final _rmFormat = NumberFormat.currency(locale: 'ms_MY', symbol: 'RM ');
@@ -458,16 +457,7 @@ class _ContributeDialogState extends State<_ContributeDialog> {
       content: TextField(
         controller: _ctrl,
         autofocus: true,
-        autocorrect: false,
-        enableSuggestions: false,
-        enableIMEPersonalizedLearning: false,
-        enableInlinePrediction: false,
-        smartDashesType: SmartDashesType.disabled,
-        smartQuotesType: SmartQuotesType.disabled,
-        inputFormatters: [
-          AntiResurrectionInputFormatter.forController(_ctrl),
-        ],
-        decoration: const InputDecoration(
+                decoration: const InputDecoration(
           labelText: 'Amount (RM)',
           prefixText: 'RM ',
           border: OutlineInputBorder(),
@@ -569,16 +559,7 @@ class _GoalDialogState extends State<_GoalDialog> {
           children: [
             TextField(
               controller: _nameCtrl,
-              autocorrect: false,
-              enableSuggestions: false,
-              enableIMEPersonalizedLearning: false,
-              enableInlinePrediction: false,
-              smartDashesType: SmartDashesType.disabled,
-              smartQuotesType: SmartQuotesType.disabled,
-              inputFormatters: [
-                AntiResurrectionInputFormatter.forController(_nameCtrl),
-              ],
-              decoration: const InputDecoration(
+                            decoration: const InputDecoration(
                 labelText: 'Goal Name *',
                 hintText: 'e.g. Emergency Fund, Japan Trip',
                 border: OutlineInputBorder(),
@@ -587,16 +568,7 @@ class _GoalDialogState extends State<_GoalDialog> {
             const SizedBox(height: 12),
             TextField(
               controller: _targetCtrl,
-              autocorrect: false,
-              enableSuggestions: false,
-              enableIMEPersonalizedLearning: false,
-              enableInlinePrediction: false,
-              smartDashesType: SmartDashesType.disabled,
-              smartQuotesType: SmartQuotesType.disabled,
-              inputFormatters: [
-                AntiResurrectionInputFormatter.forController(_targetCtrl),
-              ],
-              decoration: const InputDecoration(
+                            decoration: const InputDecoration(
                 labelText: 'Target Amount (RM) *',
                 prefixText: 'RM ',
                 border: OutlineInputBorder(),
@@ -607,16 +579,7 @@ class _GoalDialogState extends State<_GoalDialog> {
             const SizedBox(height: 12),
             TextField(
               controller: _currentCtrl,
-              autocorrect: false,
-              enableSuggestions: false,
-              enableIMEPersonalizedLearning: false,
-              enableInlinePrediction: false,
-              smartDashesType: SmartDashesType.disabled,
-              smartQuotesType: SmartQuotesType.disabled,
-              inputFormatters: [
-                AntiResurrectionInputFormatter.forController(_currentCtrl),
-              ],
-              decoration: const InputDecoration(
+                            decoration: const InputDecoration(
                 labelText: 'Saved So Far (RM)',
                 prefixText: 'RM ',
                 border: OutlineInputBorder(),
@@ -777,16 +740,7 @@ class _CategoryBudgetDialogState extends State<_CategoryBudgetDialog> {
           const SizedBox(height: 12),
           TextField(
             controller: _limitCtrl,
-            autocorrect: false,
-            enableSuggestions: false,
-            enableIMEPersonalizedLearning: false,
-            enableInlinePrediction: false,
-            smartDashesType: SmartDashesType.disabled,
-            smartQuotesType: SmartQuotesType.disabled,
-            inputFormatters: [
-              AntiResurrectionInputFormatter.forController(_limitCtrl),
-            ],
-            decoration: const InputDecoration(
+                        decoration: const InputDecoration(
               labelText: 'Monthly Limit (RM)',
               prefixText: 'RM ',
               border: OutlineInputBorder(),

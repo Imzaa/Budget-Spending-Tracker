@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/budget_repository.dart';
 import '../data/models.dart';
-import '../services/android_ime_guard.dart';
 
 Future<void> showAccountFormDialog(
   BuildContext context, {
@@ -201,16 +200,7 @@ class _AccountFormDialogState extends State<_AccountFormDialog> {
                   hintText: 'e.g. Maybank MAE, TNG eWallet, Cash',
                   border: OutlineInputBorder(),
                 ),
-                autocorrect: false,
-                enableSuggestions: false,
-                enableIMEPersonalizedLearning: false,
-                enableInlinePrediction: false,
-                smartDashesType: SmartDashesType.disabled,
-                smartQuotesType: SmartQuotesType.disabled,
-                inputFormatters: [
-                  AntiResurrectionInputFormatter.forController(_nameController),
-                ],
-                validator: (v) =>
+                                validator: (v) =>
                     (v == null || v.trim().isEmpty) ? 'Name is required' : null,
               ),
               const SizedBox(height: 12),
@@ -241,18 +231,7 @@ class _AccountFormDialogState extends State<_AccountFormDialog> {
                   hintText: 'Maybank, CIMB, GXBank, TNG...',
                   border: OutlineInputBorder(),
                 ),
-                autocorrect: false,
-                enableSuggestions: false,
-                enableIMEPersonalizedLearning: false,
-                enableInlinePrediction: false,
-                smartDashesType: SmartDashesType.disabled,
-                smartQuotesType: SmartQuotesType.disabled,
-                inputFormatters: [
-                  AntiResurrectionInputFormatter.forController(
-                    _institutionController,
-                  ),
-                ],
-              ),
+                              ),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 6,
@@ -279,18 +258,7 @@ class _AccountFormDialogState extends State<_AccountFormDialog> {
                   decimal: true,
                   signed: true,
                 ),
-                autocorrect: false,
-                enableSuggestions: false,
-                enableIMEPersonalizedLearning: false,
-                enableInlinePrediction: false,
-                smartDashesType: SmartDashesType.disabled,
-                smartQuotesType: SmartQuotesType.disabled,
-                inputFormatters: [
-                  AntiResurrectionInputFormatter.forController(
-                    _balanceController,
-                  ),
-                ],
-                validator: (v) => double.tryParse(v?.trim() ?? '') == null
+                                validator: (v) => double.tryParse(v?.trim() ?? '') == null
                     ? 'Enter a valid amount'
                     : null,
               ),
@@ -302,16 +270,7 @@ class _AccountFormDialogState extends State<_AccountFormDialog> {
                   hintText: 'Used to auto-detect self-transfers',
                   border: OutlineInputBorder(),
                 ),
-                autocorrect: false,
-                enableSuggestions: false,
-                enableIMEPersonalizedLearning: false,
-                enableInlinePrediction: false,
-                smartDashesType: SmartDashesType.disabled,
-                smartQuotesType: SmartQuotesType.disabled,
-                inputFormatters: [
-                  AntiResurrectionInputFormatter.forController(_aliasController),
-                ],
-              ),
+                              ),
               const SizedBox(height: 8),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,

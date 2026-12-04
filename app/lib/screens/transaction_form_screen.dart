@@ -6,7 +6,6 @@ import 'package:uuid/uuid.dart';
 
 import '../data/budget_repository.dart';
 import '../data/models.dart';
-import '../services/android_ime_guard.dart';
 import '../services/merchant_categorizer.dart';
 import '../services/notification_alert_service.dart';
 import '../services/receipt_ocr_pipeline.dart';
@@ -735,16 +734,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
               ),
               keyboardType:
                   const TextInputType.numberWithOptions(decimal: true),
-              autocorrect: false,
-              enableSuggestions: false,
-              enableIMEPersonalizedLearning: false,
-              enableInlinePrediction: false,
-              smartDashesType: SmartDashesType.disabled,
-              smartQuotesType: SmartQuotesType.disabled,
-              inputFormatters: [
-                AntiResurrectionInputFormatter.forController(_amountCtrl),
-              ],
-              validator: (v) {
+                            validator: (v) {
                 final n = double.tryParse(v?.trim() ?? '');
                 if (n == null || n <= 0) return 'Enter an amount greater than 0';
                 return null;
@@ -762,16 +752,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                     : 'e.g. ZUS Coffee, Grab, Jaya Grocer',
                 border: const OutlineInputBorder(),
               ),
-              autocorrect: false,
-              enableSuggestions: false,
-              enableIMEPersonalizedLearning: false,
-              enableInlinePrediction: false,
-              smartDashesType: SmartDashesType.disabled,
-              smartQuotesType: SmartQuotesType.disabled,
-              inputFormatters: [
-                AntiResurrectionInputFormatter.forController(_merchantCtrl),
-              ],
-            ),
+                          ),
             const SizedBox(height: 12),
             if (_accounts.isEmpty)
               OutlinedButton.icon(
@@ -904,16 +885,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                 hintText: 'Used for duplicate detection',
                 border: OutlineInputBorder(),
               ),
-              autocorrect: false,
-              enableSuggestions: false,
-              enableIMEPersonalizedLearning: false,
-              enableInlinePrediction: false,
-              smartDashesType: SmartDashesType.disabled,
-              smartQuotesType: SmartQuotesType.disabled,
-              inputFormatters: [
-                AntiResurrectionInputFormatter.forController(_refCtrl),
-              ],
-            ),
+                          ),
             const SizedBox(height: 24),
             FilledButton.icon(
               onPressed: _saving ? null : _save,

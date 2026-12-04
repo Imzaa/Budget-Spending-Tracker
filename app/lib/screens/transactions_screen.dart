@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/db_scope.dart';
 import '../data/models.dart';
-import '../services/android_ime_guard.dart';
 import '../services/transfer_matcher.dart';
 import 'transaction_form_screen.dart';
 
@@ -53,16 +52,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
             child: TextField(
               controller: _searchCtrl,
-              autocorrect: false,
-              enableSuggestions: false,
-              enableIMEPersonalizedLearning: false,
-              enableInlinePrediction: false,
-              smartDashesType: SmartDashesType.disabled,
-              smartQuotesType: SmartQuotesType.disabled,
-              inputFormatters: [
-                AntiResurrectionInputFormatter.forController(_searchCtrl),
-              ],
-              decoration: InputDecoration(
+                            decoration: InputDecoration(
                 hintText: 'Search merchant, category, ref...',
                 prefixIcon: const Icon(Icons.search),
                 suffixIcon: _query.isNotEmpty

@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import '../data/budget_repository.dart';
 import '../data/db_scope.dart';
 import '../data/models.dart';
-import '../services/android_ime_guard.dart';
 import '../services/device_service.dart';
 import '../services/merchant_categorizer.dart';
 import '../services/notification_capture_service.dart';
@@ -218,18 +217,7 @@ class _AutoCaptureScreenState extends State<AutoCaptureScreen> {
                   const SizedBox(height: 12),
                   TextField(
                     controller: _emailFromCtrl,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    enableIMEPersonalizedLearning: false,
-                    enableInlinePrediction: false,
-                    smartDashesType: SmartDashesType.disabled,
-                    smartQuotesType: SmartQuotesType.disabled,
-                    inputFormatters: [
-                      AntiResurrectionInputFormatter.forController(
-                        _emailFromCtrl,
-                      ),
-                    ],
-                    decoration: const InputDecoration(
+                                        decoration: const InputDecoration(
                       labelText: 'Sender / Subject (optional)',
                       hintText: 'e.g. noreply@maybank2u.com.my',
                       border: OutlineInputBorder(),
@@ -239,18 +227,7 @@ class _AutoCaptureScreenState extends State<AutoCaptureScreen> {
                   TextField(
                     controller: _emailTextCtrl,
                     maxLines: 5,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    enableIMEPersonalizedLearning: false,
-                    enableInlinePrediction: false,
-                    smartDashesType: SmartDashesType.disabled,
-                    smartQuotesType: SmartQuotesType.disabled,
-                    inputFormatters: [
-                      AntiResurrectionInputFormatter.forController(
-                        _emailTextCtrl,
-                      ),
-                    ],
-                    decoration: const InputDecoration(
+                                        decoration: const InputDecoration(
                       labelText: 'Paste bank / e-wallet email body',
                       hintText:
                           'e.g. You have paid RM18.50 to ZUS COFFEE via DuitNow QR ref: DN987654',
