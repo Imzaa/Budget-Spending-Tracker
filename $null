@@ -1,9 +1,0 @@
-Program 'powershell.exe' failed to run: The filename or extension is too longAt line:1 char:118
-+ ...  Out-Null ; powershell -Command (Invoke-WebRequest -Uri 'https://api. ...
-+                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~.
-At line:1 char:118
-+ ...  Out-Null ; powershell -Command (Invoke-WebRequest -Uri 'https://api. ...
-+                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    + CategoryInfo          : ResourceUnavailable: (:) [], ApplicationFailedException
-    + FullyQualifiedErrorId : NativeCommandFailed
- 
