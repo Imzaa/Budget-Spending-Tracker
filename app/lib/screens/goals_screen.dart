@@ -1,384 +1,375 @@
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../data/account.dart';
-import '../data/app_data.dart';
-import '../data/savings_goal.dart';
+import '../data/budget_repository.dart';
+import '../data/db_scope.dart';
+import '../data/models.dart';
 
-/// Savings goals with live progress bars; add/edit via dialog with
-/// optional target date and linked account.
+final _rmFormat = NumberFormat.currency(locale: 'ms_MY', symbol: 'RM ');
+
 class GoalsScreen extends StatelessWidget {
-  const GoalsScreen({super.key, required this.data});
-
-  final AppData data;
+  const GoalsScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
+    final repo = DatabaseScope.maybeOf(context);
+    if (repo == null) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
+
     return Scaffold(
-      appBar: AppBar(title: const Text('Savings Goals')),
-      body: StreamBuilder<List<SavingsGoal>>(
-        stream: data.goals.watchGoals(),
-        builder: (context, goalSnapshot) {
-          return StreamBuilder<List<Account>>(
-            stream: data.accounts.watchAccounts(),
-            builder: (context, accountSnapshot) {
-              final goals = goalSnapshot.data ?? const <SavingsGoal>[];
-              final accounts = accountSnapshot.data ?? const <Account>[];
+      appBar: AppBar(
+        title: const Text('Savings Goals'),
+        actions: [
+          IconButton(
+            tooltip: 'New goal',
+            icon: const Icon(Icons.add),
+            onPressed: () => _showGoalDialog(context, repo: repo),
+          ),
+        ],
+      ),
+      body: StreamBuilder<List<AccountModel>>(
+        stream: repo.watchAccounts(),
+        builder: (context, accSnap) {
+          final accounts = accSnap.data ?? const <AccountModel>[];
+          final accMap = {for (final a in accounts) a.id: a};
+          return StreamBuilder<List<SavingsGoalModel>>(
+            stream: repo.watchSavingsGoals(),
+            builder: (context, goalSnap) {
+              final goals = goalSnap.data ?? const <SavingsGoalModel>[];
               if (goals.isEmpty) {
                 return Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Text('No goals yet — Emergency Fund, Japan Trip…'),
-                      const SizedBox(height: 12),
-                      FilledButton.tonal(
-                        onPressed: () => _editGoal(context, null, accounts),
-                        child: const Text('Create a goal'),
-                      ),
-                    ],
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.flag_outlined, size: 52),
+                        const SizedBox(height: 12),
+                        Text(
+                          'No savings goals yet',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 6),
+                        const Text(
+                          'Create a target (Emergency Fund, Travel, Gadget) and optionally link a savings account so transfers automatically count toward it.',
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          onPressed: () => _showGoalDialog(context, repo: repo),
+                          icon: const Icon(Icons.add),
+                          label: const Text('Create Savings Goal'),
+                        ),
+                      ],
+                    ),
                   ),
                 );
               }
-              final accountNames = {
-                for (final a in accounts) a.id: a.name,
-              };
-              return ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  for (final goal in goals)
-                    _GoalCard(
-                      goal: goal,
-                      linkedAccountName:
-                          accountNames[goal.linkedAccountId],
-                      onEdit: () => _editGoal(context, goal, accounts),
-                      onDelete: () => _confirmDelete(context, goal),
+
+              return ListView.separated(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+                itemCount: goals.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 12),
+                itemBuilder: (context, index) {
+                  final goal = goals[index];
+                  final linked = accMap[goal.linkedAccountId];
+                  final daily = goal.requiredDailyMyr;
+                  final monthly = goal.requiredMonthlyMyr;
+
+                  return Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  goal.name,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleMedium
+                                      ?.copyWith(fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Edit',
+                                icon: const Icon(Icons.edit_outlined, size: 20),
+                                onPressed: () => _showGoalDialog(
+                                  context,
+                                  repo: repo,
+                                  existing: goal,
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Delete',
+                                icon: const Icon(Icons.delete_outline, size: 20),
+                                onPressed: () =>
+                                    repo.softDeleteSavingsGoal(goal.id),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                '${_rmFormat.format(goal.currentAmountMyr)} / ${_rmFormat.format(goal.targetAmountMyr)}',
+                                style: Theme.of(context).textTheme.bodyMedium,
+                              ),
+                              Text(
+                                '${(goal.progress * 100).round()}%',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .titleSmall
+                                    ?.copyWith(fontWeight: FontWeight.bold),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          LinearProgressIndicator(
+                            value: goal.progress,
+                            minHeight: 8,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: [
+                              if (goal.targetDate != null)
+                                Chip(
+                                  avatar: const Icon(Icons.event, size: 16),
+                                  label: Text(
+                                    'Target: ${DateFormat('d MMM yyyy').format(goal.targetDate!)}',
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                              if (daily != null)
+                                Chip(
+                                  label: Text(
+                                    'Need ${_rmFormat.format(daily)}/day (${_rmFormat.format(monthly!)}/mo)',
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                              if (linked != null)
+                                Chip(
+                                  avatar: const Icon(Icons.link, size: 16),
+                                  label: Text('Linked: ${linked.name}'),
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: FilledButton.tonalIcon(
+                              onPressed: () =>
+                                  _showContributeDialog(context, repo, goal),
+                              icon: const Icon(Icons.add, size: 18),
+                              label: const Text('Add Savings'),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                ],
+                  );
+                },
               );
             },
           );
         },
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () async {
-          final accounts =
-              await data.accounts.watchAccounts().first;
-          if (context.mounted) _editGoal(context, null, accounts);
-        },
-        child: const Icon(Icons.add),
-      ),
     );
   }
 
-  Future<void> _editGoal(
-      BuildContext context, SavingsGoal? existing, List<Account> accounts) {
-    return showDialog<void>(
+  Future<void> _showContributeDialog(
+    BuildContext context,
+    BudgetRepository repo,
+    SavingsGoalModel goal,
+  ) async {
+    final ctrl = TextEditingController();
+    await showDialog<void>(
       context: context,
-      builder: (dialogContext) => _GoalDialog(
-        data: data,
-        existing: existing,
-        accounts: accounts,
-      ),
-    );
-  }
-
-  Future<void> _confirmDelete(BuildContext context, SavingsGoal goal) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Delete "${goal.name}"?'),
-        content: const Text('The goal and its progress are removed. '
-            'Transactions are not affected.'),
+      builder: (ctx) => AlertDialog(
+        title: Text('Add to ${goal.name}'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Amount (RM)',
+            prefixText: 'RM ',
+            border: OutlineInputBorder(),
+          ),
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
+            onPressed: () => Navigator.of(ctx).pop(),
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete'),
+            onPressed: () async {
+              final amt = double.tryParse(ctrl.text.trim());
+              if (amt == null || amt <= 0) return;
+              await repo.addSavingsContribution(goal.id, amt);
+              if (ctx.mounted) Navigator.of(ctx).pop();
+            },
+            child: const Text('Add'),
           ),
         ],
       ),
     );
-    if (confirmed == true) {
-      await data.goals.deleteGoal(goal.id);
-    }
+    ctrl.dispose();
   }
-}
 
-class _GoalCard extends StatelessWidget {
-  const _GoalCard({
-    required this.goal,
-    required this.linkedAccountName,
-    required this.onEdit,
-    required this.onDelete,
-  });
+  Future<void> _showGoalDialog(
+    BuildContext context, {
+    required BudgetRepository repo,
+    SavingsGoalModel? existing,
+  }) async {
+    final accounts = await repo.getAccounts();
+    if (!context.mounted) return;
 
-  final SavingsGoal goal;
-  final String? linkedAccountName;
-  final VoidCallback onEdit;
-  final VoidCallback onDelete;
+    final nameCtrl = TextEditingController(text: existing?.name ?? '');
+    final targetCtrl = TextEditingController(
+      text: existing != null ? existing.targetAmountMyr.toStringAsFixed(2) : '',
+    );
+    final currentCtrl = TextEditingController(
+      text: existing != null
+          ? existing.currentAmountMyr.toStringAsFixed(2)
+          : '0.00',
+    );
+    DateTime? targetDate = existing?.targetDate;
+    String? linkedAccountId = existing?.linkedAccountId;
 
-  @override
-  Widget build(BuildContext context) {
-    final requiredPerDay = _requiredDailyContribution();
-    return Card(
-      child: InkWell(
-        onTap: onEdit,
-        borderRadius: BorderRadius.circular(12),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      goal.name,
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Text(existing == null ? 'New Savings Goal' : 'Edit Goal'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Goal Name *',
+                    hintText: 'e.g. Emergency Fund, Japan Trip',
+                    border: OutlineInputBorder(),
                   ),
-                  PopupMenuButton<String>(
-                    onSelected: (v) {
-                      if (v == 'delete') onDelete();
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: targetCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Target Amount (RM) *',
+                    prefixText: 'RM ',
+                    border: OutlineInputBorder(),
+                  ),
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: currentCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Saved So Far (RM)',
+                    prefixText: 'RM ',
+                    border: OutlineInputBorder(),
+                  ),
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                ),
+                const SizedBox(height: 12),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.event),
+                  title: const Text('Target Date (optional)'),
+                  subtitle: Text(
+                    targetDate == null
+                        ? 'No deadline'
+                        : DateFormat('d MMM yyyy').format(targetDate!),
+                  ),
+                  trailing: TextButton(
+                    onPressed: () async {
+                      final picked = await showDatePicker(
+                        context: ctx,
+                        initialDate: targetDate ??
+                            DateTime.now().add(const Duration(days: 90)),
+                        firstDate: DateTime.now(),
+                        lastDate: DateTime(2040),
+                      );
+                      if (picked != null) {
+                        setLocal(() => targetDate = picked);
+                      }
                     },
-                    itemBuilder: (context) => const [
-                      PopupMenuItem(
-                        value: 'delete',
-                        child: Text('Delete'),
+                    child: const Text('Pick'),
+                  ),
+                ),
+                if (accounts.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String?>(
+                    initialValue: linkedAccountId,
+                    decoration: const InputDecoration(
+                      labelText: 'Link Savings Account (optional)',
+                      helperText:
+                          'Transfers into this account auto-update this goal',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: [
+                      const DropdownMenuItem<String?>(
+                        value: null,
+                        child: Text('None'),
+                      ),
+                      ...accounts.map(
+                        (a) => DropdownMenuItem<String?>(
+                          value: a.id,
+                          child: Text(a.name),
+                        ),
                       ),
                     ],
+                    onChanged: (v) => setLocal(() => linkedAccountId = v),
                   ),
                 ],
-              ),
-              const SizedBox(height: 8),
-              LinearProgressIndicator(
-                value: goal.progress,
-                minHeight: 8,
-                borderRadius: BorderRadius.circular(4),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'RM ${goal.currentAmountMyr.toStringAsFixed(2)} of '
-                'RM ${goal.targetAmountMyr.toStringAsFixed(2)} '
-                '(${(goal.progress * 100).round()}%)',
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-              if (goal.targetDate != null) ...[
-                const SizedBox(height: 4),
-                Text(
-                  'Target: ${DateFormat('d MMM yyyy').format(goal.targetDate!)}'
-                  '${requiredPerDay != null ? ' · need RM ${requiredPerDay.toStringAsFixed(2)}/day' : ''}',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
               ],
-              if (linkedAccountName != null) ...[
-                const SizedBox(height: 4),
-                Text(
-                  'Linked to $linkedAccountName',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.primary,
-                      ),
-                ),
-              ],
-            ],
+            ),
           ),
-        ),
-      ),
-    );
-  }
-
-  double? _requiredDailyContribution() {
-    final target = goal.targetDate;
-    if (target == null) return null;
-    final daysLeft = target.difference(DateTime.now()).inDays;
-    if (daysLeft <= 0) return null;
-    final remaining = goal.targetAmountMyr - goal.currentAmountMyr;
-    if (remaining <= 0) return 0;
-    return remaining / daysLeft;
-  }
-}
-
-class _GoalDialog extends StatefulWidget {
-  const _GoalDialog({
-    required this.data,
-    required this.accounts,
-    this.existing,
-  });
-
-  final AppData data;
-  final List<Account> accounts;
-  final SavingsGoal? existing;
-
-  @override
-  State<_GoalDialog> createState() => _GoalDialogState();
-}
-
-class _GoalDialogState extends State<_GoalDialog> {
-  late final TextEditingController _nameController;
-  late final TextEditingController _targetController;
-  late final TextEditingController _currentController;
-  late DateTime? _targetDate;
-  late String? _linkedAccountId;
-  bool _busy = false;
-
-  @override
-  void initState() {
-    super.initState();
-    final existing = widget.existing;
-    _nameController = TextEditingController(text: existing?.name);
-    _targetController = TextEditingController(
-      text: existing == null ? '' : existing.targetAmountMyr.toStringAsFixed(2),
-    );
-    _currentController = TextEditingController(
-      text: existing == null
-          ? ''
-          : existing.currentAmountMyr.toStringAsFixed(2),
-    );
-    _targetDate = existing?.targetDate;
-    _linkedAccountId = existing?.linkedAccountId;
-  }
-
-  @override
-  void dispose() {
-    _nameController.dispose();
-    _targetController.dispose();
-    _currentController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(widget.existing == null ? 'New goal' : 'Edit goal'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: _nameController,
-              decoration: const InputDecoration(
-                labelText: 'Name (e.g. Japan Trip)',
-                border: OutlineInputBorder(),
-              ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _targetController,
-              decoration: const InputDecoration(
-                labelText: 'Target amount (RM)',
-                border: OutlineInputBorder(),
-                prefixText: 'RM ',
-              ),
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _currentController,
-              decoration: const InputDecoration(
-                labelText: 'Already saved (RM)',
-                border: OutlineInputBorder(),
-                prefixText: 'RM ',
-              ),
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-            ),
-            const SizedBox(height: 12),
-            InkWell(
-              onTap: () async {
-                final date = await showDatePicker(
-                  context: context,
-                  initialDate: _targetDate ?? DateTime.now().add(const Duration(days: 90)),
-                  firstDate: DateTime.now(),
-                  lastDate: DateTime.now().add(const Duration(days: 365 * 10)),
+            FilledButton(
+              onPressed: () async {
+                final name = nameCtrl.text.trim();
+                final target = double.tryParse(targetCtrl.text.trim());
+                final current = double.tryParse(currentCtrl.text.trim()) ?? 0.0;
+                if (name.isEmpty || target == null || target <= 0) return;
+                await repo.upsertSavingsGoal(
+                  id: existing?.id,
+                  name: name,
+                  targetAmountMyr: target,
+                  currentAmountMyr: current,
+                  targetDate: targetDate,
+                  linkedAccountId: linkedAccountId,
                 );
-                if (date != null) setState(() => _targetDate = date);
+                if (ctx.mounted) Navigator.of(ctx).pop();
               },
-              child: InputDecorator(
-                decoration: const InputDecoration(
-                  labelText: 'Target date (optional)',
-                  border: OutlineInputBorder(),
-                ),
-                child: Text(_targetDate == null
-                    ? 'No deadline'
-                    : DateFormat('d MMM yyyy').format(_targetDate!)),
-              ),
+              child: const Text('Save'),
             ),
-            if (widget.accounts.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: _linkedAccountId,
-                decoration: const InputDecoration(
-                  labelText: 'Link to account (optional)',
-                  border: OutlineInputBorder(),
-                ),
-                items: [
-                  const DropdownMenuItem(
-                    value: null,
-                    child: Text('None'),
-                  ),
-                  for (final account in widget.accounts)
-                    DropdownMenuItem(
-                      value: account.id,
-                      child: Text(account.name),
-                    ),
-                ],
-                onChanged: (v) => setState(() => _linkedAccountId = v),
-              ),
-            ],
           ],
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: _busy ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: _busy ? null : _save,
-          child: _busy
-              ? const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Text('Save'),
-        ),
-      ],
     );
-  }
 
-  Future<void> _save() async {
-    final name = _nameController.text.trim();
-    final target = double.tryParse(_targetController.text.trim());
-    if (name.isEmpty || target == null || target <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter a name and a target amount')),
-      );
-      return;
-    }
-    final current = double.tryParse(_currentController.text.trim()) ?? 0.0;
-    setState(() => _busy = true);
-    try {
-      await widget.data.goals.upsertGoal(SavingsGoal(
-        id: widget.existing?.id ?? newGoalId(),
-        name: name,
-        targetAmountMyr: target,
-        currentAmountMyr: current,
-        targetDate: _targetDate,
-        linkedAccountId: _linkedAccountId,
-      ));
-      if (mounted) Navigator.of(context).pop();
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Save failed: $e')));
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    nameCtrl.dispose();
+    targetCtrl.dispose();
+    currentCtrl.dispose();
   }
 }

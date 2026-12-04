@@ -1,184 +1,199 @@
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../data/account.dart';
-import '../data/app_data.dart';
-import '../data/transaction.dart';
+import '../data/db_scope.dart';
+import '../data/models.dart';
+import 'transaction_form_screen.dart';
 
-/// Transaction history grouped by day, live-updating from the local
-/// PowerSync database (works offline; updates when sync lands).
-class TransactionsScreen extends StatelessWidget {
-  const TransactionsScreen({super.key, required this.data});
+final _rmFormat = NumberFormat.currency(locale: 'ms_MY', symbol: 'RM ');
 
-  final AppData data;
+class TransactionsScreen extends StatefulWidget {
+  const TransactionsScreen({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Transactions')),
-      body: StreamBuilder<List<Transaction>>(
-        stream: data.transactions.watchTransactions(),
-        builder: (context, txSnapshot) {
-          return StreamBuilder<List<Account>>(
-            stream: data.accounts.watchAccounts(),
-            builder: (context, accountSnapshot) {
-              final transactions = txSnapshot.data ?? const <Transaction>[];
-              final accounts = {
-                for (final a in accountSnapshot.data ?? const <Account>[])
-                  a.id: a,
-              };
-              if (transactions.isEmpty) {
-                return const Center(
-                  child: Text('No transactions yet.\n'
-                      'Tap + to record your first one.'),
-                );
-              }
-              return _TransactionList(
-                transactions: transactions,
-                accountNames: {
-                  for (final entry in accounts.entries)
-                    entry.key: entry.value.name,
-                },
-                onDelete: (tx) => _confirmDelete(context, tx),
-              );
-            },
-          );
-        },
-      ),
-    );
-  }
-
-  Future<void> _confirmDelete(
-      BuildContext context, Transaction tx) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete transaction?'),
-        content: Text(
-          'RM ${tx.amount.toStringAsFixed(2)} — ${tx.merchant ?? tx.category ?? tx.type.label}. '
-          'Account balances will be adjusted back.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed == true) {
-      try {
-        await data.transactions.deleteTransaction(tx.id);
-      } catch (e) {
-        if (context.mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text('Delete failed: $e')));
-        }
-      }
-    }
-  }
+  State<TransactionsScreen> createState() => _TransactionsScreenState();
 }
 
-class _TransactionList extends StatelessWidget {
-  const _TransactionList({
-    required this.transactions,
-    required this.accountNames,
-    required this.onDelete,
-  });
-
-  final List<Transaction> transactions;
-  final Map<String, String> accountNames;
-  final void Function(Transaction) onDelete;
+class _TransactionsScreenState extends State<TransactionsScreen> {
+  String _filter = 'ALL';
 
   @override
   Widget build(BuildContext context) {
-    // Group by local day.
-    final groups = <String, List<Transaction>>{};
-    for (final tx in transactions) {
-      final day = DateFormat('d MMMM yyyy').format(tx.occurredAt);
-      groups.putIfAbsent(day, () => []).add(tx);
+    final repo = DatabaseScope.maybeOf(context);
+    if (repo == null) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
     }
-    return ListView(
-      children: [
-        for (final entry in groups.entries) ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-            child: Text(
-              entry.key,
-              style: Theme.of(context)
-                  .textTheme
-                  .labelLarge
-                  ?.copyWith(color: Theme.of(context).colorScheme.primary),
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Transactions'),
+        actions: [
+          IconButton(
+            tooltip: 'Add transaction',
+            icon: const Icon(Icons.add),
+            onPressed: () => openTransactionForm(context, repo: repo),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Row(
+              children: ['ALL', 'EXPENSE', 'INCOME', 'TRANSFER'].map((f) {
+                return Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    label: Text(f[0] + f.substring(1).toLowerCase()),
+                    selected: _filter == f,
+                    onSelected: (_) => setState(() => _filter = f),
+                  ),
+                );
+              }).toList(),
             ),
           ),
-          for (final tx in entry.value)
-            Dismissible(
-              key: ValueKey(tx.id),
-              direction: DismissDirection.endToStart,
-              background: Container(
-                color: Theme.of(context).colorScheme.errorContainer,
-                alignment: Alignment.centerRight,
-                padding: const EdgeInsets.only(right: 24),
-                child: Icon(Icons.delete,
-                    color: Theme.of(context).colorScheme.error),
-              ),
-              onDismissed: (_) => onDelete(tx),
-              child: ListTile(
-                leading: _iconFor(tx.type),
-                title: Text(
-                  tx.merchant ?? tx.category ?? tx.type.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: Text(_subtitleFor(tx)),
-                trailing: Text(
-                  '${_signFor(tx.type)}RM ${tx.amount.toStringAsFixed(2)}',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        color: _colorFor(context, tx.type),
-                      ),
-                ),
-              ),
+          Expanded(
+            child: StreamBuilder<List<AccountModel>>(
+              stream: repo.watchAccounts(),
+              builder: (context, accSnap) {
+                final accountMap = {
+                  for (final a in accSnap.data ?? const <AccountModel>[]) a.id: a
+                };
+                return StreamBuilder<List<TransactionModel>>(
+                  stream: repo.watchTransactions(limit: 300),
+                  builder: (context, txSnap) {
+                    final all = txSnap.data ?? const <TransactionModel>[];
+                    final items = _filter == 'ALL'
+                        ? all
+                        : all.where((t) => t.type == _filter).toList();
+
+                    if (items.isEmpty) {
+                      return Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.receipt_long_outlined, size: 48),
+                            const SizedBox(height: 12),
+                            Text(
+                              _filter == 'ALL'
+                                  ? 'No transactions yet'
+                                  : 'No ${_filter.toLowerCase()} transactions',
+                            ),
+                            const SizedBox(height: 12),
+                            FilledButton.tonalIcon(
+                              onPressed: () =>
+                                  openTransactionForm(context, repo: repo),
+                              icon: const Icon(Icons.add),
+                              label: const Text('Add manually'),
+                            ),
+                          ],
+                        ),
+                      );
+                    }
+
+                    return ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+                      itemCount: items.length,
+                      itemBuilder: (context, index) {
+                        final tx = items[index];
+                        final src = accountMap[tx.sourceAccountId]?.name;
+                        final dst = accountMap[tx.destinationAccountId]?.name;
+                        final details = tx.type == 'TRANSFER'
+                            ? '${src ?? 'Account'} → ${dst ?? 'Account'}'
+                            : [
+                                ?tx.category,
+                                ?src,
+                                tx.sourceChannel,
+                              ].join(' · ');
+
+                        return Card(
+                          child: ListTile(
+                            leading: CircleAvatar(
+                              child: Icon(
+                                tx.type == 'TRANSFER'
+                                    ? Icons.swap_horiz
+                                    : tx.type == 'INCOME'
+                                        ? Icons.arrow_downward
+                                        : Icons.arrow_upward,
+                              ),
+                            ),
+                            title: Text(
+                              tx.merchantOrCounterparty ??
+                                  (tx.type == 'TRANSFER'
+                                      ? 'Owner Transfer'
+                                      : tx.category ?? tx.type),
+                            ),
+                            subtitle: Text(
+                              '$details\n${DateFormat('d MMM yyyy, HH:mm').format(tx.occurredAt)}',
+                            ),
+                            isThreeLine: true,
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  '${tx.type == 'EXPENSE' ? '-' : tx.type == 'INCOME' ? '+' : ''}${_rmFormat.format(tx.amountMyr)}',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleSmall
+                                      ?.copyWith(
+                                        color: tx.type == 'EXPENSE'
+                                            ? Theme.of(context)
+                                                .colorScheme
+                                                .error
+                                            : tx.type == 'INCOME'
+                                                ? Colors.green.shade700
+                                                : Theme.of(context)
+                                                    .colorScheme
+                                                    .primary,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Delete',
+                                  icon: const Icon(Icons.delete_outline, size: 20),
+                                  onPressed: () async {
+                                    final ok = await showDialog<bool>(
+                                      context: context,
+                                      builder: (ctx) => AlertDialog(
+                                        title: const Text('Delete transaction?'),
+                                        content: const Text(
+                                          'Account balances will be adjusted automatically.',
+                                        ),
+                                        actions: [
+                                          TextButton(
+                                            onPressed: () =>
+                                                Navigator.of(ctx).pop(false),
+                                            child: const Text('Cancel'),
+                                          ),
+                                          FilledButton(
+                                            onPressed: () =>
+                                                Navigator.of(ctx).pop(true),
+                                            child: const Text('Delete'),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                    if (ok == true) {
+                                      await repo.softDeleteTransaction(tx);
+                                    }
+                                  },
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    );
+                  },
+                );
+              },
             ),
+          ),
         ],
-      ],
+      ),
     );
   }
-
-  String _subtitleFor(Transaction tx) {
-    switch (tx.type) {
-      case TransactionType.expense:
-        return [
-          if (tx.category != null) tx.category!,
-          accountNames[tx.sourceAccountId] ?? '',
-        ].where((s) => s.isNotEmpty).join(' · ');
-      case TransactionType.income:
-        return 'Income · ${accountNames[tx.sourceAccountId] ?? ''}';
-      case TransactionType.transfer:
-        return '${accountNames[tx.sourceAccountId] ?? '?'} → '
-            '${accountNames[tx.destinationAccountId] ?? '?'}';
-    }
-  }
-
-  String _signFor(TransactionType type) => switch (type) {
-        TransactionType.expense => '-',
-        TransactionType.income => '+',
-        // Transfers move money, not spend — shown without a sign.
-        TransactionType.transfer => '',
-      };
-
-  Color? _colorFor(BuildContext context, TransactionType type) => switch (type) {
-        TransactionType.expense => Theme.of(context).colorScheme.error,
-        TransactionType.income => Theme.of(context).colorScheme.primary,
-        TransactionType.transfer => Theme.of(context).colorScheme.outline,
-      };
-
-  Widget _iconFor(TransactionType type) => switch (type) {
-        TransactionType.expense => const Icon(Icons.shopping_bag_outlined),
-        TransactionType.income => const Icon(Icons.trending_up),
-        TransactionType.transfer => const Icon(Icons.swap_horiz),
-      };
 }

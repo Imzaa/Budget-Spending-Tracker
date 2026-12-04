@@ -34,6 +34,18 @@ class SupabaseBackendConnector extends PowerSyncBackendConnector {
     // to evict locally.
   }
 
+  static const _boolColumns = {'is_owner_registered', 'rollover_enabled'};
+
+  Map<String, dynamic> _normalizeRow(Map<String, dynamic>? raw) {
+    if (raw == null) return {};
+    return raw.map((key, value) {
+      if (_boolColumns.contains(key) && value is num) {
+        return MapEntry(key, value != 0);
+      }
+      return MapEntry(key, value);
+    });
+  }
+
   @override
   Future<void> uploadData(PowerSyncDatabase database) async {
     final batch = await database.getCrudBatch();
@@ -45,14 +57,14 @@ class SupabaseBackendConnector extends PowerSyncBackendConnector {
       switch (entry.op) {
         case UpdateType.put:
           final record = <String, dynamic>{
-            ...?entry.opData,
+            ..._normalizeRow(entry.opData),
             'id': entry.id,
             if (entry.table != 'profiles') 'user_id': userId,
           };
           await table.upsert(record);
           break;
         case UpdateType.patch:
-          await table.update(entry.opData ?? {}).eq('id', entry.id);
+          await table.update(_normalizeRow(entry.opData)).eq('id', entry.id);
           break;
         case UpdateType.delete:
           await table.delete().eq('id', entry.id);

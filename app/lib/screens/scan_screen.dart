@@ -1,11 +1,13 @@
-import 'package:go_router/go_router.dart';
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../services/extraction_service.dart';
+import '../data/budget_repository.dart';
+import '../data/db_scope.dart';
+import 'transaction_form_screen.dart';
 
-/// Entry point for receipt scanning: camera capture or gallery pick,
-/// then extraction and the review screen.
 class ScanScreen extends StatefulWidget {
   const ScanScreen({super.key});
 
@@ -14,92 +16,193 @@ class ScanScreen extends StatefulWidget {
 }
 
 class _ScanScreenState extends State<ScanScreen> {
-  final _extraction = ExtractionService();
   final _picker = ImagePicker();
-  bool _busy = false;
-  String? _status;
+  Uint8List? _imageBytes;
+  String _mimeType = 'image/jpeg';
+  bool _extracting = false;
+  String? _error;
 
-  Future<void> _capture({required ImageSource source}) async {
-    if (_busy) return;
-    setState(() {
-      _busy = true;
-      _status = null;
-    });
+  String _guessMimeType(String? pathOrName) {
+    final lower = (pathOrName ?? '').toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    return 'image/jpeg';
+  }
+
+  Future<void> _pickAndExtract(
+    BudgetRepository repo,
+    ImageSource source,
+  ) async {
+    setState(() => _error = null);
     try {
       final picked = await _picker.pickImage(
         source: source,
-        maxWidth: 2048,
-        maxHeight: 2048,
+        maxWidth: 1600,
         imageQuality: 85,
       );
-      if (picked == null) return; // user cancelled
-      setState(() => _status = 'Reading receipt…');
-      final result = await _extraction.extractReceipt(picked.path);
+      if (picked == null) return;
+      final bytes = await picked.readAsBytes();
+      final mime = picked.mimeType ?? _guessMimeType(picked.name);
       if (!mounted) return;
-      context.pushNamed('review', extra: result);
-    } on ExtractionException catch (e) {
-      if (mounted) setState(() => _status = e.message);
+      setState(() {
+        _imageBytes = bytes;
+        _mimeType = mime;
+      });
+      await _runExtraction(repo, bytes, mime);
     } catch (e) {
-      if (mounted) {
-        setState(() => _status = 'Could not process image: $e');
+      if (!mounted) return;
+      setState(() => _error = 'Could not pick image: $e');
+    }
+  }
+
+  Future<void> _runExtraction(
+    BudgetRepository repo,
+    Uint8List bytes,
+    String mimeType,
+  ) async {
+    setState(() {
+      _extracting = true;
+      _error = null;
+    });
+    try {
+      final extracted = await repo.extractReceipt(
+        bytes: bytes,
+        mimeType: mimeType,
+      );
+      if (!mounted) return;
+      final saved = await openTransactionForm(
+        context,
+        repo: repo,
+        extracted: extracted,
+        sourceChannel: 'CAMERA',
+      );
+      if (saved == true && mounted) {
+        Navigator.of(context).pop();
       }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Extraction failed: $e';
+      });
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() => _extracting = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final repo = DatabaseScope.maybeOf(context);
+    if (repo == null) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
+
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Scan receipt'),
-        leading: BackButton(onPressed: () => context.pop()),
-      ),
+      appBar: AppBar(title: const Text('Scan Receipt / DuitNow')),
       body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: ListView(
+            padding: const EdgeInsets.all(20),
             children: [
-              Icon(
-                Icons.document_scanner,
-                size: 72,
-                color: Theme.of(context).colorScheme.primary,
-              ),
-              const SizedBox(height: 24),
-              Text(
-                'Scan a physical receipt, a DuitNow confirmation, '
-                'or pick a screenshot from your gallery.',
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodyLarge,
-              ),
-              const SizedBox(height: 32),
-              FilledButton.icon(
-                onPressed: _busy ? null : () => _capture(source: ImageSource.camera),
-                icon: const Icon(Icons.photo_camera),
-                label: const Text('Take photo'),
-              ),
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                onPressed: _busy ? null : () => _capture(source: ImageSource.gallery),
-                icon: const Icon(Icons.photo_library),
-                label: const Text('Choose from gallery'),
-              ),
-              const SizedBox(height: 24),
-              if (_busy)
-                const Column(
-                  children: [
-                    CircularProgressIndicator(),
-                    SizedBox(height: 12),
-                  ],
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    children: [
+                      if (_imageBytes != null)
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: Image.memory(
+                            _imageBytes!,
+                            height: 260,
+                            fit: BoxFit.contain,
+                          ),
+                        )
+                      else ...[
+                        const Icon(Icons.document_scanner_outlined, size: 64),
+                        const SizedBox(height: 12),
+                        Text(
+                          'Scan a physical receipt or DuitNow / bank transfer screenshot',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Gemini extracts merchant, MYR total, SST, reference ID, and detects owner-to-owner transfers. You always confirm before saving.',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
-              if (_status != null)
-                Text(
-                  _status!,
+              ),
+              const SizedBox(height: 16),
+              if (_extracting) ...[
+                const LinearProgressIndicator(),
+                const SizedBox(height: 8),
+                const Text(
+                  'Extracting receipt details with Gemini...',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
+                const SizedBox(height: 16),
+              ],
+              if (_error != null) ...[
+                Card(
+                  color: Theme.of(context).colorScheme.errorContainer,
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Text(_error!),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              if (!kIsWeb) ...[
+                FilledButton.icon(
+                  onPressed: _extracting
+                      ? null
+                      : () => _pickAndExtract(repo, ImageSource.camera),
+                  icon: const Icon(Icons.camera_alt_outlined),
+                  label: const Text('Take Receipt Photo'),
+                ),
+                const SizedBox(height: 10),
+              ],
+              FilledButton.tonalIcon(
+                onPressed: _extracting
+                    ? null
+                    : () => _pickAndExtract(repo, ImageSource.gallery),
+                icon: const Icon(Icons.photo_library_outlined),
+                label: const Text('Upload Receipt / DuitNow Screenshot'),
+              ),
+              if (_imageBytes != null && !_extracting) ...[
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: () =>
+                      _runExtraction(repo, _imageBytes!, _mimeType),
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Retry Extraction'),
+                ),
+              ],
+              const SizedBox(height: 16),
+              const Divider(),
+              const SizedBox(height: 8),
+              TextButton.icon(
+                onPressed: _extracting
+                    ? null
+                    : () async {
+                        final saved = await openTransactionForm(
+                          context,
+                          repo: repo,
+                        );
+                        if (saved == true && context.mounted) {
+                          Navigator.of(context).pop();
+                        }
+                      },
+                icon: const Icon(Icons.edit_outlined),
+                label: const Text('Enter transaction manually instead'),
+              ),
             ],
           ),
         ),

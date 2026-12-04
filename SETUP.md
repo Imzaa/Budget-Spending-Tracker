@@ -118,8 +118,9 @@ our tables, scoped per user. Minimal Phase 0 config:
 ```yaml
 bucket_definitions:
   by_user:
-    parameters: SELECT user_id
+    parameters: SELECT request.user_id() AS user_id
     data:
+      - SELECT * FROM profiles WHERE id = bucket.user_id
       - SELECT * FROM accounts WHERE user_id = bucket.user_id
       - SELECT * FROM transactions WHERE user_id = bucket.user_id
       - SELECT * FROM budgets WHERE user_id = bucket.user_id
@@ -130,11 +131,12 @@ bucket_definitions:
 
 ### Authenticate with Supabase JWTs
 
-In the PowerSync instance settings → **Credentials / Auth**:
+In the PowerSync instance settings → **Client Auth**:
 
-- Set auth to **Supabase JWT**.
-- Paste your **Supabase JWT secret** (Project Settings → JWT Settings →
-  Legacy JWT secret; Supabase signs the tokens the app already holds).
+- Enable **Use Supabase Auth** (recommended — automatically sets the JWKS URL and `aud: authenticated`).
+- Or if configuring custom JWT / JWKS manually:
+  - Set **JWT Audience (`aud`)** to `authenticated` (Supabase Auth always emits `"aud": "authenticated"`; missing this causes `401 PSYNC_S2105: Unexpected "aud" claim value: "authenticated"`).
+  - Paste your **JWKS URI** (`https://<ref>.supabase.co/auth/v1/.well-known/jwks.json`) or **Supabase JWT secret**.
 
 With this, the Supabase access token from `supabase_flutter` doubles as the
 PowerSync token — exactly what `SupabaseBackendConnector` in the app does.

@@ -1,26 +1,44 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:path_provider/path_provider.dart';
 import 'package:powersync/powersync.dart';
 
 import 'backend_connector.dart';
 import 'schema.dart';
 
-/// Opens the local PowerSync database (SQLite file in app documents),
-/// attaches the Supabase auth connector, and starts syncing.
-Future<PowerSyncDatabase> openDatabase() async {
-  final connector = SupabaseBackendConnector();
+Future<String> _resolveDatabasePath() async {
+  if (kIsWeb) return 'budget-tracking.db';
+  final dir = await getApplicationDocumentsDirectory();
+  return '${dir.path}/budget-tracking.db';
+}
 
+/// Opens and initializes the local PowerSync SQLite database in the platform's
+/// writable app documents directory (preventing SqliteException code 14 on Android/iOS).
+Future<PowerSyncDatabase> openLocalDatabase() async {
+  final path = await _resolveDatabasePath();
   final db = PowerSyncDatabase(
     schema: schema,
-    path: 'budget-tracking.db',
+    path: path,
   );
   await db.initialize();
-
-  await db.connect(connector: connector);
   return db;
 }
 
-/// Tearing down cleanly on app exit (call from App.dispose in Phase 1
-/// if lifecycle management is needed).
-Future<void> closeDatabase(PowerSyncDatabase db) async {
-  await db.disconnect();
+/// Starts syncing an already-initialized local PowerSync database with PowerSync Cloud.
+Future<void> connectDatabase(PowerSyncDatabase db) async {
+  final connector = SupabaseBackendConnector();
+  await db.connect(connector: connector);
+}
+
+/// Tears down the database cleanly. Pass [clearLocalData] = true on sign-out
+/// so switching accounts on the same device never shows another user's cached rows.
+Future<void> closeDatabase(
+  PowerSyncDatabase db, {
+  bool clearLocalData = false,
+}) async {
+  if (clearLocalData) {
+    await db.disconnectAndClear();
+  } else {
+    await db.disconnect();
+  }
   await db.close();
 }
