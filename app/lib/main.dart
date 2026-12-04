@@ -7,7 +7,11 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'auth/auth_screen.dart';
 import 'config.dart';
+import 'data/app_data.dart';
 import 'powersync/db.dart';
+import 'screens/accounts_screen.dart';
+import 'screens/transaction_entry_screen.dart';
+import 'screens/transactions_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -44,7 +48,7 @@ final goRouter = GoRouter(
           GoRoute(
             path: '/transactions',
             name: 'transactions',
-            builder: (context, state) => const TransactionsScreen(),
+            builder: (context, state) => const TransactionsScreenPlaceholder(),
           ),
         ]),
         StatefulShellBranch(routes: [
@@ -59,12 +63,97 @@ final goRouter = GoRouter(
             path: '/settings',
             name: 'settings',
             builder: (context, state) => const SettingsScreen(),
+            routes: [
+              GoRoute(
+                path: 'accounts',
+                name: 'accounts',
+                builder: (context, state) => const AccountsScreenPlaceholder(),
+              ),
+              GoRoute(
+                path: 'add-transaction',
+                name: 'add-transaction',
+                builder: (context, state) =>
+                    const TransactionEntryScreenPlaceholder(),
+              ),
+            ],
           ),
         ]),
       ],
     ),
   ],
 );
+
+// The real screens need AppData, which exists only after PowerSync opens.
+// These wrappers resolve AppData from the inherited _AppDataScope in
+// BudgetTrackingApp; if sync failed they show a retry hint.
+class TransactionsScreenPlaceholder extends StatelessWidget {
+  const TransactionsScreenPlaceholder({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final data = AppDataScope.of(context);
+    return data == null
+        ? const _SyncUnavailable()
+        : TransactionsScreen(data: data);
+  }
+}
+
+class AccountsScreenPlaceholder extends StatelessWidget {
+  const AccountsScreenPlaceholder({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final data = AppDataScope.of(context);
+    return data == null
+        ? const _SyncUnavailable()
+        : AccountsScreen(data: data);
+  }
+}
+
+class TransactionEntryScreenPlaceholder extends StatelessWidget {
+  const TransactionEntryScreenPlaceholder({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final data = AppDataScope.of(context);
+    return data == null
+        ? const _SyncUnavailable()
+        : TransactionEntryScreen(data: data);
+  }
+}
+
+class _SyncUnavailable extends StatelessWidget {
+  const _SyncUnavailable();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Scaffold(
+      body: Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'Local database unavailable.\n'
+            'Check the sync banner above and retry.',
+            textAlign: TextAlign.center,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// InheritedWidget exposing AppData below MaterialApp.
+class AppDataScope extends InheritedWidget {
+  const AppDataScope._({required this.data, required super.child});
+
+  final AppData? data;
+
+  static AppData? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<AppDataScope>()?.data;
+
+  @override
+  bool updateShouldNotify(AppDataScope old) => old.data != data;
+}
 
 class BudgetTrackingApp extends StatefulWidget {
   const BudgetTrackingApp({super.key});
@@ -75,6 +164,7 @@ class BudgetTrackingApp extends StatefulWidget {
 
 class _BudgetTrackingAppState extends State<BudgetTrackingApp> {
   PowerSyncDatabase? _db;
+  AppData? _appData;
   StreamSubscription<AuthState>? _authSub;
   StreamSubscription<SyncStatus>? _syncStatusSub;
   bool _ready = false;
@@ -128,6 +218,7 @@ class _BudgetTrackingAppState extends State<BudgetTrackingApp> {
       }
       setState(() {
         _db = db;
+        _appData = AppData(db);
         _syncError = null;
       });
     } catch (e) {
@@ -144,6 +235,7 @@ class _BudgetTrackingAppState extends State<BudgetTrackingApp> {
     _syncStatusSub = null;
     final db = _db;
     _db = null;
+    _appData = null;
     if (signOut) _ready = false;
     _syncError = null;
     if (db != null) await closeDatabase(db);
@@ -167,33 +259,37 @@ class _BudgetTrackingAppState extends State<BudgetTrackingApp> {
       // Auth gate: opens the moment a Supabase session exists. PowerSync
       // connects in the background; failures show as a banner, not a block.
       builder: (context, child) {
-        if (!_ready) return const AuthScreen();
-        final shell = child ?? const SizedBox.shrink();
-        if (_syncError == null) return shell;
-        return Column(
-          children: [
-            MaterialBanner(
-              content: Text(
-                _syncError!,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
+        Widget content = child ?? const SizedBox.shrink();
+        if (!_ready) {
+          content = const AuthScreen();
+        }
+        if (_syncError != null) {
+          content = Column(
+            children: [
+              MaterialBanner(
+                content: Text(
+                  _syncError!,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () {
+                      _disconnect(signOut: false).then((_) => _connect());
+                    },
+                    child: const Text('Retry'),
+                  ),
+                  TextButton(
+                    onPressed: () => setState(() => _syncError = null),
+                    child: const Text('Dismiss'),
+                  ),
+                ],
               ),
-              actions: [
-                TextButton(
-                  onPressed: () {
-                    _disconnect(signOut: false).then((_) => _connect());
-                  },
-                  child: const Text('Retry'),
-                ),
-                TextButton(
-                  onPressed: () => setState(() => _syncError = null),
-                  child: const Text('Dismiss'),
-                ),
-              ],
-            ),
-            Expanded(child: shell),
-          ],
-        );
+              Expanded(child: content),
+            ],
+          );
+        }
+        return AppDataScope._(data: _appData, child: content);
       },
     );
   }
@@ -232,22 +328,71 @@ class AppShell extends StatelessWidget {
         ],
       ),
       floatingActionButton: FloatingActionButton(
-        onPressed: () => context.pushNamed('scan'),
-        child: const Icon(Icons.document_scanner),
+        onPressed: () => context.pushNamed('add-transaction'),
+        child: const Icon(Icons.add),
       ),
     );
   }
 }
 
-// --- Placeholder screens (Phase 1 fills these in) ---
+// --- Screens wired to AppData via AppDataScope ---
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(
-      body: Center(child: Text('Home — Safe-to-Spend dashboard (Phase 1)')),
+    final data = AppDataScope.of(context);
+    if (data == null) {
+      return const Scaffold(
+        body: Center(child: Text('Local database unavailable — retry sync.')),
+      );
+    }
+    return Scaffold(
+      appBar: AppBar(title: const Text('Budget Tracking')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          StreamBuilder<double>(
+            stream: data.accounts.watchAccounts().map((accounts) =>
+                accounts.fold<double>(0, (sum, a) => sum + a.currentBalance)),
+            builder: (context, snapshot) {
+              final total = snapshot.data ?? 0;
+              return Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Total across accounts',
+                          style: Theme.of(context).textTheme.labelMedium),
+                      Text('RM ${total.toStringAsFixed(2)}',
+                          style: Theme.of(context).textTheme.headlineMedium),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 8),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.account_balance),
+              title: const Text('Accounts'),
+              subtitle: const Text('Manage your banks, e-wallets, cash'),
+              onTap: () => context.pushNamed('accounts'),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.receipt_long),
+              title: const Text('Recent transactions'),
+              onTap: () => context.goNamed('transactions'),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -258,18 +403,7 @@ class ScanScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return const Scaffold(
-      body: Center(child: Text('Scan — camera + Gemini extraction (Phase 1)')),
-    );
-  }
-}
-
-class TransactionsScreen extends StatelessWidget {
-  const TransactionsScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return const Scaffold(
-      body: Center(child: Text('Transactions (Phase 1)')),
+      body: Center(child: Text('Scan — camera + Gemini extraction (next)')),
     );
   }
 }
@@ -293,20 +427,29 @@ class SettingsScreen extends StatelessWidget {
     final user = Supabase.instance.client.auth.currentUser;
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(user?.email ?? 'Signed in'),
-            const SizedBox(height: 16),
-            FilledButton.icon(
+      body: ListView(
+        children: [
+          ListTile(
+            leading: const Icon(Icons.account_balance),
+            title: const Text('Accounts'),
+            subtitle: const Text('Banks, e-wallets, cards, cash'),
+            onTap: () => context.pushNamed('accounts'),
+          ),
+          const Divider(),
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(user?.email ?? 'Signed in'),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: FilledButton.icon(
               onPressed: () =>
                   Supabase.instance.client.auth.signOut(),
               icon: const Icon(Icons.logout),
               label: const Text('Sign out'),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
