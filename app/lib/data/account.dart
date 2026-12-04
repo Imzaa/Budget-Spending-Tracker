@@ -65,31 +65,47 @@ class AccountDao {
     final userId = Supabase.instance.client.auth.currentSession?.user.id;
     if (userId == null) throw StateError('Not signed in');
     final now = DateTime.now().toUtc().toIso8601String();
-    await _db.execute(
-      'INSERT INTO accounts (id, user_id, name, institution, account_type, '
-      'last4_or_alias, current_balance, is_owner_registered, created_at, '
-      'updated_at, device_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) '
-      'ON CONFLICT (id) DO UPDATE SET name = excluded.name, '
-      'institution = excluded.institution, '
-      'account_type = excluded.account_type, '
-      'last4_or_alias = excluded.last4_or_alias, '
-      'current_balance = excluded.current_balance, '
-      'is_owner_registered = excluded.is_owner_registered, '
-      'updated_at = excluded.updated_at',
-      [
-        account.id,
-        userId,
-        account.name,
-        account.institution,
-        account.type.code,
-        account.last4OrAlias,
-        account.currentBalance,
-        account.isOwnerRegistered ? 1 : 0,
-        now,
-        now,
-        deviceId,
-      ],
-    );
+    // PowerSync exposes synced tables as SQLite views, which cannot use
+    // INSERT .. ON CONFLICT — check-then-insert-or-update instead.
+    final existing = await _db
+        .getAll('SELECT id FROM accounts WHERE id = ?', [account.id]);
+    if (existing.isEmpty) {
+      await _db.execute(
+        'INSERT INTO accounts (id, user_id, name, institution, '
+        'account_type, last4_or_alias, current_balance, '
+        'is_owner_registered, created_at, updated_at, device_id) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [
+          account.id,
+          userId,
+          account.name,
+          account.institution,
+          account.type.code,
+          account.last4OrAlias,
+          account.currentBalance,
+          account.isOwnerRegistered ? 1 : 0,
+          now,
+          now,
+          deviceId,
+        ],
+      );
+    } else {
+      await _db.execute(
+        'UPDATE accounts SET name = ?, institution = ?, account_type = ?, '
+        'last4_or_alias = ?, current_balance = ?, is_owner_registered = ?, '
+        'updated_at = ? WHERE id = ?',
+        [
+          account.name,
+          account.institution,
+          account.type.code,
+          account.last4OrAlias,
+          account.currentBalance,
+          account.isOwnerRegistered ? 1 : 0,
+          now,
+          account.id,
+        ],
+      );
+    }
   }
 
   Future<void> deleteAccount(String id) async {

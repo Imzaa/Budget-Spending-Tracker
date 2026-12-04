@@ -6,10 +6,12 @@ import 'package:powersync/powersync.dart' hide Column;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'auth/auth_screen.dart';
+import 'components/safe_to_spend_card.dart';
 import 'config.dart';
 import 'data/app_data.dart';
 import 'powersync/db.dart';
 import 'screens/accounts_screen.dart';
+import 'screens/goals_screen.dart';
 import 'screens/transaction_entry_screen.dart';
 import 'screens/transactions_screen.dart';
 
@@ -55,7 +57,7 @@ final goRouter = GoRouter(
           GoRoute(
             path: '/goals',
             name: 'goals',
-            builder: (context, state) => const GoalsScreen(),
+            builder: (context, state) => const GoalsScreenPlaceholder(),
           ),
         ]),
         StatefulShellBranch(routes: [
@@ -119,6 +121,18 @@ class TransactionEntryScreenPlaceholder extends StatelessWidget {
     return data == null
         ? const _SyncUnavailable()
         : TransactionEntryScreen(data: data);
+  }
+}
+
+class GoalsScreenPlaceholder extends StatelessWidget {
+  const GoalsScreenPlaceholder({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final data = AppDataScope.of(context);
+    return data == null
+        ? const _SyncUnavailable()
+        : GoalsScreen(data: data);
   }
 }
 
@@ -353,6 +367,8 @@ class HomeScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          SafeToSpendCard(data: data),
+          const SizedBox(height: 8),
           StreamBuilder<double>(
             stream: data.accounts.watchAccounts().map((accounts) =>
                 accounts.fold<double>(0, (sum, a) => sum + a.currentBalance)),
@@ -404,17 +420,6 @@ class ScanScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return const Scaffold(
       body: Center(child: Text('Scan — camera + Gemini extraction (next)')),
-    );
-  }
-}
-
-class GoalsScreen extends StatelessWidget {
-  const GoalsScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return const Scaffold(
-      body: Center(child: Text('Goals (Phase 1)')),
     );
   }
 }
