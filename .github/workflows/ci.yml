@@ -22,6 +22,11 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Generate local config.dart (placeholder values)
+        # config.dart holds real credentials and is gitignored; CI builds
+        # with the placeholder values from the committed example file.
+        run: cp lib/config.example.dart lib/config.dart
+
       - name: Resolve dependencies
         run: flutter pub get
 
@@ -45,6 +50,9 @@ jobs:
         with:
           channel: stable
           cache: true
+
+      - name: Generate local config.dart (placeholder values)
+        run: cp lib/config.example.dart lib/config.dart
 
       - name: Resolve dependencies
         run: flutter pub get
@@ -73,6 +81,9 @@ jobs:
         with:
           channel: stable
           cache: true
+
+      - name: Generate local config.dart (placeholder values)
+        run: cp lib/config.example.dart lib/config.dart
 
       - name: Resolve dependencies
         run: flutter pub get
