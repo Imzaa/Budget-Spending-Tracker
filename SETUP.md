@@ -1,0 +1,196 @@
+# Phase 0 Setup Guide — Supabase, PowerSync, First Run
+
+Step-by-step instructions to take the scaffold from code-only to a running app
+connected to real services. Everything that requires a browser login is done in
+your browser; everything else is CLI commands run from `D:\Project\BudgetTracking`.
+
+> **PATH note:** the CLI tools were installed at `C:\supabase-cli` (supabase),
+> `C:\flutter\bin` (flutter), and `C:\Program Files\Git\cmd` (git). New
+> terminals/VS Code must be restarted to pick these up. Verify with
+> `supabase --version` (expect 3.5.0) and `flutter --version` (expect 3.50.1).
+
+---
+
+## Step 1 — Create the Supabase project (Singapore region)
+
+1. Go to <https://supabase.com> → **Sign in** (GitHub login is fine).
+2. Click **New project**.
+   - **Name:** `budgettracking`
+   - **Database password:** generate a strong one and save it (needed rarely,
+     e.g. for PowerSync direct connection).
+   - **Region:** **Singapore (ap-southeast-1)** — lowest latency from Malaysia,
+     and keeps PDPA data-residency considerations in mind.
+3. Wait ~2 minutes for provisioning.
+
+### Collect your project credentials
+
+From **Project Settings → API** in the Supabase dashboard, copy:
+
+| Credential | Used for |
+|---|---|
+| **Project URL** (`https://<ref>.supabase.co`) | `config.dart` + PowerSync connector |
+| **Publishable ("anon") key** | `config.dart` |
+| **Project ref** (the `<ref>` part of the URL) | CLI commands |
+
+From **Project Settings → Data API**, note the service is exposed at
+`https://<ref>.supabase.co/rest/v1` — this is what PowerSync uploads hit.
+
+---
+
+## Step 2 — Link the project and push the schema
+
+Run from `D:\Project\BudgetTracking`:
+
+```bash
+supabase login
+```
+(A browser window opens; approve the CLI access.)
+
+```bash
+supabase link --project-ref <your-project-ref>
+```
+
+```bash
+supabase db push
+```
+
+This applies `supabase/migrations/0001_initial_schema.sql`: the 6 tables, RLS
+policies, sync columns, dedup index, and the transfer double-entry balance
+trigger. Verify in the dashboard under **Table Editor** — you should see
+`accounts`, `transactions`, `budgets`, `savings_goals`, `receipts`,
+`merchant_rules`.
+
+**Smoke-test RLS** (optional): in the dashboard, SQL Editor, run:
+
+```sql
+select * from transactions;   -- should return empty, not an error
+```
+
+---
+
+## Step 3 — Get a Gemini API key and deploy the Edge Function
+
+1. Go to <https://aistudio.google.com/apikey> → **Create API key** (free tier is
+   sufficient for Phase 0). Copy the key.
+
+2. Set it as the function secret:
+
+```bash
+supabase secrets set GEMINI_API_KEY=<your-gemini-key>
+```
+
+3. Deploy the extraction function:
+
+```bash
+supabase functions deploy extract-receipt
+```
+
+4. Smoke-test it (requires a signed-in user JWT, so for now just check it
+   responds — expect `{"error":"unauthorized"}`):
+
+```bash
+curl -s -X POST "https://<ref>.supabase.co/functions/v1/extract-receipt" ^
+  -H "Content-Type: application/json" -d "{}"
+```
+
+---
+
+## Step 4 — Create the PowerSync Cloud instance
+
+PowerSync sits between the app and Supabase Postgres: it streams changes to the
+device's SQLite and receives uploads.
+
+1. Go to <https://powersync.journey.io> → sign up (PowerSync Cloud).
+2. **Create deployment** → choose **Singapore** region.
+3. **Connect your database** → choose **Supabase** as the source:
+   - Paste your **Supabase project URL** and **service role key**
+     (Project Settings → API → `service_role`; keep it secret).
+   - Alternatively paste the database connection string with the
+     `?sslmode=require` suffix (found in Project Settings → Database).
+4. PowerSync validates the connection and replications. It will provision
+   **your-instance-name.powersync.journey.io** (or similar).
+
+### Configure the sync buckets
+
+In the PowerSync instance's **sync streams / buckets config**, define buckets for
+our tables, scoped per user. Minimal Phase 0 config:
+
+```yaml
+bucket_definitions:
+  by_user:
+    parameters: SELECT user_id
+    data:
+      - SELECT * FROM accounts WHERE user_id = bucket.user_id
+      - SELECT * FROM transactions WHERE user_id = bucket.user_id
+      - SELECT * FROM budgets WHERE user_id = bucket.user_id
+      - SELECT * FROM savings_goals WHERE user_id = bucket.user_id
+      - SELECT * FROM receipts WHERE user_id = bucket.user_id
+      - SELECT * FROM merchant_rules WHERE user_id = bucket.user_id
+```
+
+### Authenticate with Supabase JWTs
+
+In the PowerSync instance settings → **Credentials / Auth**:
+
+- Set auth to **Supabase JWT**.
+- Paste your **Supabase JWT secret** (Project Settings → JWT Settings →
+  Legacy JWT secret; Supabase signs the tokens the app already holds).
+
+With this, the Supabase access token from `supabase_flutter` doubles as the
+PowerSync token — exactly what `SupabaseBackendConnector` in the app does.
+
+### Get your PowerSync URL
+
+Copy the instance URL, e.g.
+`https://<instance-id>.powersync.journey.io`.
+
+---
+
+## Step 5 — Fill in app config
+
+```bash
+cd app
+copy lib\config.example.dart lib\config.dart
+```
+
+Edit `app/lib/config.dart`:
+
+```dart
+const String kSupabaseUrl = "https://<ref>.supabase.co";
+const String kSupabaseAnonKey = "<publishable/anon key>";
+const String kPowerSyncUrl = "https://<instance>.powersync.journey.io";
+```
+
+`config.dart` is gitignored — never commit real keys.
+
+---
+
+## Step 6 — Run the app
+
+```bash
+cd app
+flutter pub get
+flutter run
+```
+
+Pick a device (Android emulator, Chrome). On **Chrome**, note PowerSync's web
+support uses WASM SQLite — if the first web run errors on the database, test on
+Android first, or run `flutter run -d chrome --wasm`.
+
+Expected result: the shell app opens with the bottom navigation (Home,
+Transactions, Goals, Settings) and the scan FAB. Screens are placeholders —
+sync connects silently in the background once you sign in (sign-in UI is
+Phase 1's first task).
+
+---
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `supabase: command not found` after install | Restart terminal; check `C:\supabase-cli` on PATH |
+| `db push` fails on trigger creation | The balance trigger uses plpgsql — ensure the migration ran in full; re-run `supabase db push` |
+| PowerSync connection test fails | Use the **service_role** key, not the anon key; ensure SSL mode required |
+| App connects but no data syncs | Buckets config missing the `by_user` definition; check PowerSync dashboard's replication status |
+| Web build errors on SQLite | Use `--wasm` flag or test on Android emulator |
+| Gemini function 500 `gemini_api_key_not_configured` | Re-run `supabase secrets set GEMINI_API_KEY=...` and redeploy |
