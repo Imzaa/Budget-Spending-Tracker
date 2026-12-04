@@ -6,7 +6,9 @@ plugins {
 
 android {
     namespace = "com.budgettracking.budget_tracking"
-    compileSdk = flutter.compileSdkVersion
+    // receive_sharing_intent compiles against SDK 37; higher compileSdk
+    // is backward-compatible with older devices (minSdk unchanged).
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
