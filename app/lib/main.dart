@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -17,6 +18,7 @@ import 'screens/scan_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/transactions_screen.dart';
 import 'services/emv_qr_parser.dart';
+import 'services/share_receiver.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -30,7 +32,12 @@ Future<void> main() async {
   runApp(const BudgetTrackingApp());
 }
 
+final _rootNavigatorKey = GlobalKey<NavigatorState>();
+
 final goRouter = GoRouter(
+  // Key exposed to ShareReceiver events (no in-app context exists when
+  // the app is launched from the system share sheet).
+  navigatorKey: _rootNavigatorKey,
   routes: [
     StatefulShellRoute.indexedStack(
       builder: (context, state, shell) => AppShell(shell: shell),
@@ -106,6 +113,8 @@ class _BudgetTrackingAppState extends State<BudgetTrackingApp> {
   BudgetRepository? _repo;
   StreamSubscription<AuthState>? _authSub;
   StreamSubscription<SyncStatus>? _syncStatusSub;
+  final ShareReceiver _shareReceiver = ShareReceiver();
+  StreamSubscription<String>? _shareSub;
   bool _ready = false;
   bool _busy = false;
   String? _syncError;
@@ -119,6 +128,10 @@ class _BudgetTrackingAppState extends State<BudgetTrackingApp> {
     if (session != null) {
       _setSignedIn();
     }
+    // Share-sheet target: images shared from banking/e-wallet apps land
+    // here and route into the extraction flow (Android/iOS only).
+    _shareReceiver.start();
+    _shareSub = _shareReceiver.sharedImages.listen(_handleSharedImage);
   }
 
   void _setSignedIn() {
@@ -205,9 +218,31 @@ class _BudgetTrackingAppState extends State<BudgetTrackingApp> {
   void dispose() {
     _authSub?.cancel();
     _syncStatusSub?.cancel();
+    _shareSub?.cancel();
+    _shareReceiver.dispose();
     final db = _db;
     if (db != null) closeDatabase(db);
     super.dispose();
+  }
+
+  /// A receipt screenshot arrived via the system share sheet. Route it
+  /// through extraction + review once the user is signed in and the
+  /// local database is up.
+  Future<void> _handleSharedImage(String path) async {
+    if (!_ready || _repo == null) return;
+    final repo = _repo!;
+    final context = _rootNavigatorKey.currentContext;
+    if (context == null) return;
+    try {
+      final bytes = await File(path).readAsBytes();
+      final mimeType = path.toLowerCase().endsWith('.png')
+          ? 'image/png'
+          : 'image/jpeg';
+      if (!context.mounted) return;
+      await handleSharedReceipt(context, repo, bytes, mimeType);
+    } catch (e) {
+      debugPrint('shared image failed: $e');
+    }
   }
 
   @override
