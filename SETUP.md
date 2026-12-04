@@ -194,3 +194,23 @@ Phase 1's first task).
 | App connects but no data syncs | Buckets config missing the `by_user` definition; check PowerSync dashboard's replication status |
 | Web build errors on SQLite | Use `--wasm` flag or test on Android emulator |
 | Gemini function 500 `gemini_api_key_not_configured` | Re-run `supabase secrets set GEMINI_API_KEY=...` and redeploy |
+
+### Auth email rate limits
+
+Supabase throttles auth emails server-side (defaults on the free plan:
+**3 sign-up emails per hour per email address** and 30 total per hour).
+Hitting it during sign-up/testing shows
+`over_email_send_rate_limit` / `over_request_rate_limit`.
+
+The app already mitigates this (60-second resend cooldown, honest error
+messaging). To loosen the limits themselves or remove the email step while
+developing:
+
+- **Disable email confirmation (dev):** Supabase dashboard →
+  Authentication → Providers → Email → turn off **Confirm email**.
+- **Raise limits (paid plans):** Supabase dashboard →
+  Authentication → Rate Limits → increase *Email sending* /
+  *OTP & confirmation* intervals.
+- Alternative for testing without emails: create the user directly in the
+  dashboard (Authentication → Users → Add user → set password manually,
+  auto-confirm).

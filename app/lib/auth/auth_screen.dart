@@ -19,6 +19,10 @@ class _AuthScreenState extends State<AuthScreen> {
   bool _isSignUp = false;
   bool _busy = false;
   bool _canResendConfirmation = false;
+  // Resend cooldown — Supabase allows only a few auth emails per hour;
+  // a 60-second client-side throttle keeps the user from tripping the
+  // server-side email rate limit.
+  DateTime? _resendAvailableAt;
   String? _error;
   String? _info;
 
@@ -50,6 +54,7 @@ class _AuthScreenState extends State<AuthScreen> {
       _error = null;
       _info = null;
       _canResendConfirmation = false;
+      _resendAvailableAt = null;
     });
     final name = _nameController.text.trim();
     final email = _emailController.text.trim();
@@ -116,6 +121,7 @@ class _AuthScreenState extends State<AuthScreen> {
   }
 
   Future<void> _resendConfirmation() async {
+    if (_busy || _isResendCoolingDown) return;
     final email = _emailController.text.trim();
     if (_validateEmail(email) != null) {
       setState(() => _error = 'Enter your email address first.');
@@ -133,6 +139,7 @@ class _AuthScreenState extends State<AuthScreen> {
       );
       if (!mounted) return;
       setState(() {
+        _resendAvailableAt = DateTime.now().add(const Duration(seconds: 60));
         _info = 'Confirmation email resent to $email. Check your inbox '
             '(and spam folder).';
       });
@@ -146,6 +153,9 @@ class _AuthScreenState extends State<AuthScreen> {
       if (mounted) setState(() => _busy = false);
     }
   }
+
+  bool get _isResendCoolingDown =>
+      _resendAvailableAt != null && DateTime.now().isBefore(_resendAvailableAt!);
 
   String _friendlyAuthError(AuthApiException e) {
     switch (e.code) {
@@ -161,7 +171,11 @@ class _AuthScreenState extends State<AuthScreen> {
       case 'weak_password':
         return 'Password is too weak — use at least 6 characters.';
       case 'over_request_rate_limit':
-        return 'Too many attempts. Wait a minute and try again.';
+      case 'over_email_send_rate_limit':
+        return 'Email rate limit reached — Supabase only sends a few '
+            'confirmation emails per hour. Wait a few minutes (or up to an '
+            'hour) before trying again. The confirmation link you already '
+            'received is still valid.';
       default:
         return e.message;
     }
@@ -236,8 +250,14 @@ class _AuthScreenState extends State<AuthScreen> {
                   ],
                   if (_canResendConfirmation) ...[
                     OutlinedButton(
-                      onPressed: _busy ? null : _resendConfirmation,
-                      child: const Text('Resend confirmation email'),
+                      onPressed:
+                          (_busy || _isResendCoolingDown) ? null : _resendConfirmation,
+                      child: _isResendCoolingDown
+                          ? Text(
+                              'Resend available in '
+                              '${_resendAvailableAt!.difference(DateTime.now()).inSeconds + 1}s',
+                            )
+                          : const Text('Resend confirmation email'),
                     ),
                     const SizedBox(height: 12),
                   ],
@@ -252,7 +272,7 @@ class _AuthScreenState extends State<AuthScreen> {
                         : Text(_isSignUp ? 'Create account' : 'Sign in'),
                   ),
                   const SizedBox(height: 8),
-                  TextButton(
+                    TextButton(
                     onPressed: _busy
                         ? null
                         : () => setState(() {
@@ -260,6 +280,7 @@ class _AuthScreenState extends State<AuthScreen> {
                               _error = null;
                               _info = null;
                               _canResendConfirmation = false;
+                              _resendAvailableAt = null;
                             }),
                     child: Text(_isSignUp
                         ? 'Already have an account? Sign in'
