@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:powersync/powersync.dart' hide Column;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'auth/auth_screen.dart';
+import 'auth/auth_screens.dart';
 import 'config.dart';
 import 'data/budget_repository.dart';
 import 'data/db_scope.dart';
@@ -307,7 +307,7 @@ class _BudgetTrackingAppState extends State<BudgetTrackingApp>
       theme: ThemeData(colorSchemeSeed: Colors.green, useMaterial3: true),
       routerConfig: goRouter,
       builder: (context, child) {
-        if (!_ready) return const AuthScreen();
+        if (!_ready) return const AuthGate();
         return ValueListenableBuilder<String?>(
           valueListenable: _syncErrorNotifier,
           builder: (context, syncError, shellChild) {

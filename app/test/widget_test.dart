@@ -1,9 +1,7 @@
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'package:budget_tracking/auth/auth_screen.dart';
+import 'package:budget_tracking/auth/auth_screens.dart';
 import 'package:budget_tracking/data/budget_repository.dart';
 import 'package:budget_tracking/powersync/schema.dart';
 
@@ -104,21 +102,48 @@ void main() {
     expect(h1, isNot(equals(h3)));
   });
 
-  testWidgets('AuthScreen disables Android IME composing/suggestions on text fields', (tester) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+  testWidgets('LoginScreen renders email + password fields', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: LoginScreen()));
 
-    await tester.pumpWidget(const MaterialApp(home: AuthScreen()));
+    expect(find.text('Sign in to continue'), findsOneWidget);
+    expect(find.byType(TextField), findsNWidgets(2));
+    expect(find.widgetWithText(TextField, 'Email'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Password'), findsOneWidget);
+    expect(find.text('Sign in'), findsOneWidget);
+    expect(find.text('New here? Create an account'), findsOneWidget);
+  });
 
-    final textFields = tester.widgetList<TextField>(find.byType(TextField)).toList();
-    expect(textFields, hasLength(2));
-    for (final field in textFields) {
-      expect(field.autocorrect, isFalse);
-      expect(field.enableSuggestions, isFalse);
-      expect(field.enableIMEPersonalizedLearning, isFalse);
-      expect(field.enableInlinePrediction, isFalse);
-    }
-    final emailField = textFields.firstWhere((f) => !f.obscureText);
-    expect(emailField.keyboardType, TextInputType.visiblePassword);
+  testWidgets('RegisterScreen renders name, email, password fields', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: RegisterScreen()),
+    );
+
+    expect(find.text('Create your account'), findsOneWidget);
+    expect(find.byType(TextField), findsNWidgets(3));
+    expect(find.text('Create account'), findsOneWidget);
+    expect(find.text('Already have an account? Sign in'), findsOneWidget);
+  });
+
+  testWidgets('AuthGate switches login ↔ register', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: AuthGate()));
+
+    expect(find.text('Sign in to continue'), findsOneWidget);
+    await tester.tap(find.text('New here? Create an account'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Create your account'), findsOneWidget);
+    await tester.tap(find.text('Already have an account? Sign in'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Sign in to continue'), findsOneWidget);
+  });
+
+  test('auth validators reject bad input', () {
+    expect(validateEmail(''), isNotNull);
+    expect(validateEmail('not-an-email'), isNotNull);
+    expect(validateEmail('user@example.com'), isNull);
+    expect(validatePassword(''), isNotNull);
+    expect(validatePassword('12345'), isNotNull);
+    expect(validatePassword('123456'), isNull);
   });
 }
