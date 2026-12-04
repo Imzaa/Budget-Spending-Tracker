@@ -16,6 +16,7 @@ import 'screens/home_screen.dart';
 import 'screens/qr_scanner_screen.dart';
 import 'screens/scan_screen.dart';
 import 'screens/settings_screen.dart';
+import 'screens/statement_import_screen.dart';
 import 'screens/transactions_screen.dart';
 import 'services/emv_qr_parser.dart';
 import 'services/share_receiver.dart';
@@ -94,6 +95,13 @@ final goRouter = GoRouter(
             path: '/settings',
             name: 'settings',
             builder: (context, state) => const SettingsScreen(),
+            routes: [
+              GoRoute(
+                path: 'import',
+                name: 'import',
+                builder: (context, state) => const StatementImportScreen(),
+              ),
+            ],
           ),
         ]),
       ],

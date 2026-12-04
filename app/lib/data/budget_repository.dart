@@ -169,16 +169,19 @@ class BudgetRepository {
     required DateTime occurredAt,
     ExtractedReceipt? receipt,
     bool skipDedupHash = false,
+    String? dedupHashOverride,
   }) async {
     final now = DateTime.now().toUtc().toIso8601String();
     final txId = _uuid.v4();
-    final dedupHash = skipDedupHash
-        ? null
-        : computeDedupHash(
-            amountMyr: amountMyr,
-            occurredAt: occurredAt,
-            referenceId: referenceId,
-          );
+    // Priority: explicit override (statement imports) > computed > none.
+    final String? dedupHash = dedupHashOverride ??
+        (skipDedupHash
+            ? null
+            : computeDedupHash(
+                amountMyr: amountMyr,
+                occurredAt: occurredAt,
+                referenceId: referenceId,
+              ));
 
     await db.writeTransaction((tx) async {
       await tx.execute(

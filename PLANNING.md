@@ -2,7 +2,7 @@
 
 **Project:** BudgetTracking
 **Date:** 2026-12-04
-**Status:** Planning complete, ready for Phase 0
+**Status:** Implementation — Phase 0 complete; Phase 1 complete; Phase 2 core built (QR scanner, share sheet, statement import, insights, rollover, email webhook); Phase 3 email function written, notification listener + PayNet OFP pending. In user-testing/fix-mode: features land first, fixes are triaged one by one.
 **Sources:** merged from `budget_tracking_plan.md` (product spec) and prior `PLANNING.md` (engineering plan)
 
 ---

@@ -6,9 +6,35 @@ import '../data/budget_repository.dart';
 import '../data/db_scope.dart';
 import '../data/models.dart';
 import '../widgets/account_form_dialog.dart';
+import '../widgets/insights_card.dart';
 import 'transaction_form_screen.dart';
 
 final _rmFormat = NumberFormat.currency(locale: 'ms_MY', symbol: 'RM ');
+
+/// Rollover: unused budget from the previous days carries forward.
+/// Only days since the last 7 are considered (cap: one week of
+/// accumulation); transfers never count as spending (F4).
+double _computeRollover(
+  BudgetModel? budget,
+  List<TransactionModel> transactions,
+  DateTime now,
+) {
+  if (budget == null || !budget.rolloverEnabled || budget.limitMyr <= 0) {
+    return 0;
+  }
+  const windowDays = 7;
+  var carry = 0.0;
+  for (var i = 1; i <= windowDays; i++) {
+    final day = DateTime(now.year, now.month, now.day - i);
+    bool isSameDay(DateTime a, DateTime b) =>
+        a.year == b.year && a.month == b.month && a.day == b.day;
+    final spent = transactions
+        .where((t) => t.type == 'EXPENSE' && isSameDay(t.occurredAt, day))
+        .fold<double>(0, (sum, t) => sum + t.amountMyr);
+    carry += (budget.limitMyr - spent).clamp(0.0, budget.limitMyr);
+  }
+  return carry;
+}
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
@@ -69,8 +95,18 @@ class HomeScreen extends StatelessWidget {
                       _DailyBudgetCard(
                         budget: budget,
                         todaySpent: todaySpent,
+                        rolloverAmount: _computeRollover(
+                          budget,
+                          txs,
+                          now,
+                        ),
                         onEditBudget: () =>
                             _showBudgetDialog(context, repo, budget),
+                      ),
+                      const SizedBox(height: 16),
+                      InsightsCard(
+                        transactions: txs,
+                        dailyBudgetLimit: budget?.limitMyr,
                       ),
                       const SizedBox(height: 16),
                       Row(
@@ -356,21 +392,28 @@ class _DailyBudgetCard extends StatelessWidget {
   const _DailyBudgetCard({
     required this.budget,
     required this.todaySpent,
+    required this.rolloverAmount,
     required this.onEditBudget,
   });
 
   final BudgetModel? budget;
   final double todaySpent;
+
+  /// Unused daily budget carried forward from previous days
+  /// (0 when rollover is disabled). Capped at 7 days of accumulation.
+  final double rolloverAmount;
   final VoidCallback onEditBudget;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final effectiveLimit = (budget?.limitMyr ?? 0) + rolloverAmount;
     final limit = budget?.limitMyr ?? 0;
-    final ratio = limit > 0 ? (todaySpent / limit) : 0.0;
-    final remaining = limit - todaySpent;
-    final isOver = limit > 0 && todaySpent > limit;
-    final isWarning = limit > 0 && !isOver && ratio >= 0.8;
+    final ratio =
+        effectiveLimit > 0 ? (todaySpent / effectiveLimit) : 0.0;
+    final remaining = effectiveLimit - todaySpent;
+    final isOver = effectiveLimit > 0 && todaySpent > effectiveLimit;
+    final isWarning = effectiveLimit > 0 && !isOver && ratio >= 0.8;
 
     final progressColor = isOver
         ? scheme.error

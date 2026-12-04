@@ -1,9 +1,12 @@
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../data/db_scope.dart';
 import '../data/models.dart';
+import '../services/data_export.dart';
+import '../services/recurring_detector.dart';
 import '../widgets/account_form_dialog.dart';
 
 final _rmFormat = NumberFormat.currency(locale: 'ms_MY', symbol: 'RM ');
@@ -64,6 +67,83 @@ class SettingsScreen extends StatelessWidget {
               ),
             ),
           ),
+          const SizedBox(height: 20),
+          Text(
+            'Data & Privacy',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.upload_file_outlined),
+              title: const Text('Import bank statement (CSV)'),
+              subtitle: const Text(
+                  'Maybank2u / CIMB Clicks / e-wallet exports — '
+                  'parsed on-device, duplicates skipped'),
+              onTap: () => context.pushNamed('import'),
+            ),
+          ),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.download_outlined),
+              title: const Text('Export my data (CSV)'),
+              subtitle: const Text(
+                  'PDPA data portability — accounts, transactions, '
+                  'goals as CSV via the share sheet'),
+              onTap: repo == null
+                  ? null
+                  : () => exportAllData(context, repo),
+            ),
+          ),
+          const SizedBox(height: 20),
+          Text(
+            'Recurring Payments',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          if (repo == null)
+            const Center(child: CircularProgressIndicator())
+          else
+            StreamBuilder<List<TransactionModel>>(
+              stream: repo.watchTransactions(limit: 500),
+              builder: (context, snap) {
+                final recurring =
+                    detectRecurringPayments(snap.data ?? const []);
+                if (recurring.isEmpty) {
+                  return Card(
+                    child: ListTile(
+                      leading: const Icon(Icons.event_repeat),
+                      title: const Text('No recurring payments detected'),
+                      subtitle: const Text(
+                          'Subscriptions and bills (Netflix, telco) appear '
+                          'here once there are 3+ regular occurrences.'),
+                    ),
+                  );
+                }
+                return Column(
+                  children: recurring.map((r) {
+                    return Card(
+                      child: ListTile(
+                        leading: const Icon(Icons.event_repeat),
+                        title: Text(r.merchant),
+                        subtitle: Text(
+                          '${r.intervalDescription} · '
+                          '${r.occurrences} occurrences · last '
+                          '${DateFormat('d MMM').format(r.lastOccurrence)}',
+                        ),
+                        trailing: Text(
+                          _rmFormat.format(r.medianAmountMyr),
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleSmall
+                              ?.copyWith(fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                );
+              },
+            ),
           const SizedBox(height: 20),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
