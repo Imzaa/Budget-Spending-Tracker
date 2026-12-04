@@ -16,7 +16,7 @@ dependencies:
 
   # Offline-first sync to Supabase Postgres (see ../README.md)
   powersync: ^2.0.0
-  supabase_flutter: ^2.0.0
+  supabase_flutter: ^2.18.3
 
   # Navigation
   go_router: ^16.0.0

@@ -76,8 +76,10 @@ class BudgetTrackingApp extends StatefulWidget {
 class _BudgetTrackingAppState extends State<BudgetTrackingApp> {
   PowerSyncDatabase? _db;
   StreamSubscription<AuthState>? _authSub;
+  StreamSubscription<SyncStatus>? _syncStatusSub;
   bool _ready = false;
   bool _busy = false;
+  String? _syncError;
 
   @override
   void initState() {
@@ -86,45 +88,62 @@ class _BudgetTrackingAppState extends State<BudgetTrackingApp> {
     _authSub = auth.onAuthStateChange.listen(_onAuthState);
     final session = auth.currentSession;
     if (session != null) {
-      _connect(session);
+      _setSignedIn();
     }
+  }
+
+  void _setSignedIn() {
+    // The app is usable the moment a session exists — offline-first.
+    // PowerSync connects in the background below.
+    if (mounted) setState(() => _ready = true);
+    _connect();
   }
 
   Future<void> _onAuthState(AuthState state) async {
     if (state.event == AuthChangeEvent.signedIn) {
-      final session = Supabase.instance.client.auth.currentSession;
-      if (session != null && _db == null) await _connect(session);
+      _setSignedIn();
     } else if (state.event == AuthChangeEvent.signedOut) {
       await _disconnect();
-      if (mounted) setState(() {});
     }
   }
 
-  Future<void> _connect(Session session) async {
-    if (_busy) return;
+  Future<void> _connect() async {
+    if (_busy || _db != null) return;
     _busy = true;
     try {
       final db = await openDatabase();
+      _syncStatusSub?.cancel();
+      _syncStatusSub = db.statusStream.listen(
+        (status) {
+          if (!mounted) return;
+          final error = status.uploadError ?? status.downloadError;
+          setState(() => _syncError = error == null ? null : '$error');
+        },
+      );
       if (!mounted) {
         await closeDatabase(db);
         return;
       }
       setState(() {
         _db = db;
-        _ready = true;
+        _syncError = null;
       });
     } catch (e) {
-      // Leave the user signed in but show the gate with the error.
-      if (mounted) setState(() => _ready = false);
+      // Sync failed to start (auth rejected, network, etc.) — the app still
+      // works locally; show the reason as a banner.
+      if (mounted) setState(() => _syncError = 'Sync unavailable: $e');
     } finally {
       _busy = false;
     }
   }
 
   Future<void> _disconnect() async {
+    await _syncStatusSub?.cancel();
+    _syncStatusSub = null;
     final db = _db;
     _db = null;
     _ready = false;
+    _syncError = null;
     if (db != null) await closeDatabase(db);
     if (mounted) setState(() {});
   }
@@ -143,12 +162,36 @@ class _BudgetTrackingAppState extends State<BudgetTrackingApp> {
       title: 'Budget Tracking',
       theme: ThemeData(colorSchemeSeed: Colors.green, useMaterial3: true),
       routerConfig: goRouter,
-      // Auth gate: the shell (and sync) only mounts once PowerSync is up.
+      // Auth gate: opens the moment a Supabase session exists. PowerSync
+      // connects in the background; failures show as a banner, not a block.
       builder: (context, child) {
-        if (!_ready) {
-          return AuthScreen(onAuthenticated: () {});
-        }
-        return child ?? const SizedBox.shrink();
+        if (!_ready) return const AuthScreen();
+        final shell = child ?? const SizedBox.shrink();
+        if (_syncError == null) return shell;
+        return Column(
+          children: [
+            MaterialBanner(
+              content: Text(
+                _syncError!,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    _disconnect().then((_) => _connect());
+                  },
+                  child: const Text('Retry'),
+                ),
+                TextButton(
+                  onPressed: () => setState(() => _syncError = null),
+                  child: const Text('Dismiss'),
+                ),
+              ],
+            ),
+            Expanded(child: shell),
+          ],
+        );
       },
     );
   }
