@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -188,6 +189,17 @@ class _ScanScreenState extends State<ScanScreen> {
               const SizedBox(height: 16),
               const Divider(),
               const SizedBox(height: 8),
+              if (!kIsWeb) ...[
+                // Live EMVCo/DuitNow QR decode happens fully on-device.
+                FilledButton.tonalIcon(
+                  onPressed: _extracting
+                      ? null
+                      : () => context.pushNamed('qr-scanner'),
+                  icon: const Icon(Icons.qr_code_scanner),
+                  label: const Text('Scan DuitNow QR at counter'),
+                ),
+                const SizedBox(height: 10),
+              ],
               TextButton.icon(
                 onPressed: _extracting
                     ? null

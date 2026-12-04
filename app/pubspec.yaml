@@ -27,6 +27,7 @@ dependencies:
   uuid: ^4.6.0
   http: ^1.2.0
   image_picker: ^1.2.4
+  mobile_scanner: ^7.0.0
   cupertino_icons: ^1.0.8
   crypto: ^3.0.8
 

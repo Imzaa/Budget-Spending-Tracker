@@ -12,9 +12,11 @@ import 'data/db_scope.dart';
 import 'powersync/db.dart';
 import 'screens/goals_screen.dart';
 import 'screens/home_screen.dart';
+import 'screens/qr_scanner_screen.dart';
 import 'screens/scan_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/transactions_screen.dart';
+import 'services/emv_qr_parser.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -43,6 +45,25 @@ final goRouter = GoRouter(
                 path: 'scan',
                 name: 'scan',
                 builder: (context, state) => const ScanScreen(),
+                routes: [
+                  GoRoute(
+                    path: 'qr',
+                    name: 'qr-scanner',
+                    builder: (context, state) => const QrScannerScreen(),
+                    routes: [
+                      GoRoute(
+                        path: 'result',
+                        name: 'qr-result',
+                        builder: (context, state) {
+                          final data = state.extra as EmvQrData?;
+                          return data == null
+                              ? const QrScannerScreen()
+                              : QrResultScreen(data: data);
+                        },
+                      ),
+                    ],
+                  ),
+                ],
               ),
             ],
           ),
