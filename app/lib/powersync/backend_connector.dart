@@ -47,9 +47,8 @@ class SupabaseBackendConnector extends PowerSyncBackendConnector {
           final record = <String, dynamic>{
             ...?entry.opData,
             'id': entry.id,
-            'user_id': userId,
+            if (entry.table != 'profiles') 'user_id': userId,
           };
-          await table.upsert(record);
           await table.upsert(record);
           break;
         case UpdateType.patch:

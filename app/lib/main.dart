@@ -100,7 +100,9 @@ class _BudgetTrackingAppState extends State<BudgetTrackingApp> {
   }
 
   Future<void> _onAuthState(AuthState state) async {
-    if (state.event == AuthChangeEvent.signedIn) {
+    if ((state.event == AuthChangeEvent.signedIn ||
+            state.event == AuthChangeEvent.initialSession) &&
+        state.session != null) {
       _setSignedIn();
     } else if (state.event == AuthChangeEvent.signedOut) {
       await _disconnect();
@@ -137,12 +139,12 @@ class _BudgetTrackingAppState extends State<BudgetTrackingApp> {
     }
   }
 
-  Future<void> _disconnect() async {
+  Future<void> _disconnect({bool signOut = true}) async {
     await _syncStatusSub?.cancel();
     _syncStatusSub = null;
     final db = _db;
     _db = null;
-    _ready = false;
+    if (signOut) _ready = false;
     _syncError = null;
     if (db != null) await closeDatabase(db);
     if (mounted) setState(() {});
@@ -179,7 +181,7 @@ class _BudgetTrackingAppState extends State<BudgetTrackingApp> {
               actions: [
                 TextButton(
                   onPressed: () {
-                    _disconnect().then((_) => _connect());
+                    _disconnect(signOut: false).then((_) => _connect());
                   },
                   child: const Text('Retry'),
                 ),

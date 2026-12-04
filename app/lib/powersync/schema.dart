@@ -4,6 +4,14 @@ import 'package:powersync/powersync.dart';
 /// New tables/columns must be added here AND to the server migration, or
 /// synced rows will error on read.
 final schema = Schema([
+  Table('profiles', [
+    Column.text('email'),
+    Column.text('display_name'),
+    Column.text('created_at'),
+    Column.text('updated_at'),
+    Column.text('device_id'),
+    Column.text('deleted_at'),
+  ]),
   Table('accounts', [
     Column.text('user_id'),
     Column.text('name'),

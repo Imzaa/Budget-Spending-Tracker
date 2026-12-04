@@ -12,16 +12,19 @@ class AuthScreen extends StatefulWidget {
 }
 
 class _AuthScreenState extends State<AuthScreen> {
+  final _nameController = TextEditingController();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
   bool _isSignUp = false;
   bool _busy = false;
+  bool _canResendConfirmation = false;
   String? _error;
   String? _info;
 
   @override
   void dispose() {
+    _nameController.dispose();
     _emailController.dispose();
     _passwordController.dispose();
     super.dispose();
@@ -46,31 +49,98 @@ class _AuthScreenState extends State<AuthScreen> {
       _busy = true;
       _error = null;
       _info = null;
+      _canResendConfirmation = false;
     });
+    final name = _nameController.text.trim();
     final email = _emailController.text.trim();
     final password = _passwordController.text;
     final auth = Supabase.instance.client.auth;
     try {
       if (_isSignUp) {
-        final response = await auth.signUp(email: email, password: password);
+        final response = await auth.signUp(
+          email: email,
+          password: password,
+          data: name.isEmpty ? null : {'display_name': name},
+        );
+        if (!mounted) return;
         if (response.session == null) {
-          // Account created, email confirmation pending.
-          setState(() {
-            _info = 'Account created. Open the confirmation link we emailed '
-                'to $email, then sign in below.';
-          });
-          setState(() => _isSignUp = false);
+          // When email confirmation is enabled and the email is already
+          // registered, Supabase returns 200 with an empty identities list
+          // instead of throwing user_already_exists.
+          final alreadyExists = response.user != null &&
+              (response.user!.identities?.isEmpty ?? false);
+          if (alreadyExists) {
+            setState(() {
+              _error =
+                  'An account with this email already exists. Sign in instead.';
+              _isSignUp = false;
+            });
+          } else {
+            // Account created, email confirmation pending.
+            setState(() {
+              _info = 'Account created. Open the confirmation link we emailed '
+                  'to $email, then sign in below.';
+              _canResendConfirmation = true;
+              _isSignUp = false;
+            });
+          }
         }
         // If a session came back (confirmation disabled), the auth-state
         // listener in main.dart takes the user into the app.
       } else {
-        await auth.signInWithPassword(email: email, password: password);
-        // Signed in — main.dart's auth listener opens the app. No session
-        // response means email confirmation is still pending.
+        final response = await auth.signInWithPassword(
+          email: email,
+          password: password,
+        );
+        if (!mounted) return;
+        if (response.session == null) {
+          setState(() {
+            _error = 'Sign-in did not return a session. Confirm your email '
+                'first and try again.';
+            _canResendConfirmation = true;
+          });
+        }
       }
     } on AuthApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = _friendlyAuthError(e);
+        _canResendConfirmation = e.code == 'email_not_confirmed';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _resendConfirmation() async {
+    final email = _emailController.text.trim();
+    if (_validateEmail(email) != null) {
+      setState(() => _error = 'Enter your email address first.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+      _info = null;
+    });
+    try {
+      await Supabase.instance.client.auth.resend(
+        type: OtpType.signup,
+        email: email,
+      );
+      if (!mounted) return;
+      setState(() {
+        _info = 'Confirmation email resent to $email. Check your inbox '
+            '(and spam folder).';
+      });
+    } on AuthApiException catch (e) {
+      if (!mounted) return;
       setState(() => _error = _friendlyAuthError(e));
     } catch (e) {
+      if (!mounted) return;
       setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -117,6 +187,18 @@ class _AuthScreenState extends State<AuthScreen> {
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 32),
+                  if (_isSignUp) ...[
+                    TextFormField(
+                      controller: _nameController,
+                      decoration: const InputDecoration(
+                        labelText: 'Name (optional)',
+                        border: OutlineInputBorder(),
+                      ),
+                      textCapitalization: TextCapitalization.words,
+                      autofillHints: const [AutofillHints.name],
+                    ),
+                    const SizedBox(height: 16),
+                  ],
                   TextFormField(
                     controller: _emailController,
                     decoration: const InputDecoration(
@@ -152,6 +234,13 @@ class _AuthScreenState extends State<AuthScreen> {
                     Text(_info!),
                     const SizedBox(height: 16),
                   ],
+                  if (_canResendConfirmation) ...[
+                    OutlinedButton(
+                      onPressed: _busy ? null : _resendConfirmation,
+                      child: const Text('Resend confirmation email'),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   FilledButton(
                     onPressed: _busy ? null : _submit,
                     child: _busy
@@ -160,7 +249,7 @@ class _AuthScreenState extends State<AuthScreen> {
                             height: 20,
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
-                      : Text(_isSignUp ? 'Create account' : 'Sign in'),
+                        : Text(_isSignUp ? 'Create account' : 'Sign in'),
                   ),
                   const SizedBox(height: 8),
                   TextButton(
@@ -170,6 +259,7 @@ class _AuthScreenState extends State<AuthScreen> {
                               _isSignUp = !_isSignUp;
                               _error = null;
                               _info = null;
+                              _canResendConfirmation = false;
                             }),
                     child: Text(_isSignUp
                         ? 'Already have an account? Sign in'
