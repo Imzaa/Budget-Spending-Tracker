@@ -2,9 +2,10 @@ import 'dart:async';
 
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:powersync/powersync.dart';
+import 'package:powersync/powersync.dart' hide Column;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'auth/auth_screen.dart';
 import 'config.dart';
 import 'powersync/db.dart';
 
@@ -16,9 +17,8 @@ Future<void> main() async {
     publishableKey: kSupabaseAnonKey,
   );
 
-  final db = await openDatabase();
   GoRouter.optionURLReflectsImperativeAPIs = true;
-  runApp(BudgetTrackingApp(db: db));
+  runApp(const BudgetTrackingApp());
 }
 
 final goRouter = GoRouter(
@@ -66,10 +66,76 @@ final goRouter = GoRouter(
   ],
 );
 
-class BudgetTrackingApp extends StatelessWidget {
-  const BudgetTrackingApp({super.key, required this.db});
+class BudgetTrackingApp extends StatefulWidget {
+  const BudgetTrackingApp({super.key});
 
-  final PowerSyncDatabase db;
+  @override
+  State<BudgetTrackingApp> createState() => _BudgetTrackingAppState();
+}
+
+class _BudgetTrackingAppState extends State<BudgetTrackingApp> {
+  PowerSyncDatabase? _db;
+  StreamSubscription<AuthState>? _authSub;
+  bool _ready = false;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final auth = Supabase.instance.client.auth;
+    _authSub = auth.onAuthStateChange.listen(_onAuthState);
+    final session = auth.currentSession;
+    if (session != null) {
+      _connect(session);
+    }
+  }
+
+  Future<void> _onAuthState(AuthState state) async {
+    if (state.event == AuthChangeEvent.signedIn) {
+      final session = Supabase.instance.client.auth.currentSession;
+      if (session != null && _db == null) await _connect(session);
+    } else if (state.event == AuthChangeEvent.signedOut) {
+      await _disconnect();
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _connect(Session session) async {
+    if (_busy) return;
+    _busy = true;
+    try {
+      final db = await openDatabase();
+      if (!mounted) {
+        await closeDatabase(db);
+        return;
+      }
+      setState(() {
+        _db = db;
+        _ready = true;
+      });
+    } catch (e) {
+      // Leave the user signed in but show the gate with the error.
+      if (mounted) setState(() => _ready = false);
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<void> _disconnect() async {
+    final db = _db;
+    _db = null;
+    _ready = false;
+    if (db != null) await closeDatabase(db);
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _authSub?.cancel();
+    final db = _db;
+    if (db != null) closeDatabase(db);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -77,6 +143,13 @@ class BudgetTrackingApp extends StatelessWidget {
       title: 'Budget Tracking',
       theme: ThemeData(colorSchemeSeed: Colors.green, useMaterial3: true),
       routerConfig: goRouter,
+      // Auth gate: the shell (and sync) only mounts once PowerSync is up.
+      builder: (context, child) {
+        if (!_ready) {
+          return AuthScreen(onAuthenticated: () {});
+        }
+        return child ?? const SizedBox.shrink();
+      },
     );
   }
 }
@@ -172,8 +245,24 @@ class SettingsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(
-      body: Center(child: Text('Settings (Phase 1)')),
+    final user = Supabase.instance.client.auth.currentUser;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Settings')),
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(user?.email ?? 'Signed in'),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: () =>
+                  Supabase.instance.client.auth.signOut(),
+              icon: const Icon(Icons.logout),
+              label: const Text('Sign out'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
