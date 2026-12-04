@@ -104,6 +104,31 @@ class TransactionDao {
     await _applyBalances(tx, reverse: true);
   }
 
+  /// Dedup v1: exact reference match (DuitNow/FPX ref).
+  Future<Transaction?> findByReference(String referenceId) async {
+    final results = await _db.getAll(
+      'SELECT * FROM transactions WHERE deleted_at IS NULL '
+      'AND reference_id = ?',
+      [referenceId],
+    );
+    return results.isEmpty ? null : _fromRow(results.first);
+  }
+
+  /// Dedup v1: same amount within ±5 minutes.
+  Future<Transaction?> findNearby(
+      double amount, DateTime windowStart, DateTime windowEnd) async {
+    final results = await _db.getAll(
+      'SELECT * FROM transactions WHERE deleted_at IS NULL '
+      'AND amount_myr = ? AND occurred_at >= ? AND occurred_at <= ?',
+      [
+        amount,
+        windowStart.toUtc().toIso8601String(),
+        windowEnd.toUtc().toIso8601String(),
+      ],
+    );
+    return results.isEmpty ? null : _fromRow(results.first);
+  }
+
   Future<Transaction?> _getById(String id) async {
     final results =
         await _db.getAll('SELECT * FROM transactions WHERE id = ?', [id]);

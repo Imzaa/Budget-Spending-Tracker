@@ -12,8 +12,11 @@ import 'data/app_data.dart';
 import 'powersync/db.dart';
 import 'screens/accounts_screen.dart';
 import 'screens/goals_screen.dart';
+import 'screens/review_screen.dart';
+import 'screens/scan_screen.dart';
 import 'screens/transaction_entry_screen.dart';
 import 'screens/transactions_screen.dart';
+import 'services/extraction_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -42,6 +45,21 @@ final goRouter = GoRouter(
                 path: 'scan',
                 name: 'scan',
                 builder: (context, state) => const ScanScreen(),
+                routes: [
+                  GoRoute(
+                    path: 'review',
+                    name: 'review',
+                    builder: (context, state) {
+                      final data = AppDataScope.of(context);
+                      final result =
+                          state.extra as ExtractionResult?;
+                      if (data == null || result == null) {
+                        return const _SyncUnavailable();
+                      }
+                      return ReviewScreen(data: data, result: result);
+                    },
+                  ),
+                ],
               ),
             ],
           ),
@@ -393,6 +411,16 @@ class HomeScreen extends StatelessWidget {
           const SizedBox(height: 8),
           Card(
             child: ListTile(
+              leading: const Icon(Icons.document_scanner),
+              title: const Text('Scan a receipt'),
+              subtitle: const Text(
+                  'Camera or screenshot — AI extracts the details'),
+              onTap: () => context.pushNamed('scan'),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Card(
+            child: ListTile(
               leading: const Icon(Icons.account_balance),
               title: const Text('Accounts'),
               subtitle: const Text('Manage your banks, e-wallets, cash'),
@@ -409,17 +437,6 @@ class HomeScreen extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-class ScanScreen extends StatelessWidget {
-  const ScanScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return const Scaffold(
-      body: Center(child: Text('Scan — camera + Gemini extraction (next)')),
     );
   }
 }
