@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 const kTransactionCategories = <String>[
   'FOOD',
@@ -18,6 +19,28 @@ const kAccountTypes = <String>[
   'EWALLET',
   'CREDIT_CARD',
   'CASH',
+];
+
+const kPaymentMethods = <String>[
+  'DuitNow QR',
+  'FPX',
+  'Card',
+  'E-Wallet',
+  'Bank Transfer',
+  'Cash',
+];
+
+const kTransferSubtypes = <String>[
+  'DuitNow',
+  'IBG/InstaPay',
+  'E-Wallet Top-Up',
+  'Same-Bank',
+];
+
+const kRolloverModes = <String>[
+  'NONE',
+  'WEEKLY',
+  'MONTHLY',
 ];
 
 const kMalaysianInstitutions = <String>[
@@ -112,9 +135,13 @@ class TransactionModel {
     required this.amountMyr,
     this.sourceAccountId,
     this.destinationAccountId,
+    this.transferPairId,
     this.merchantOrCounterparty,
     this.category,
     required this.sourceChannel,
+    this.paymentMethod,
+    this.transferSubtype,
+    this.isPendingReview = false,
     this.referenceId,
     this.dedupHash,
     required this.occurredAt,
@@ -126,9 +153,13 @@ class TransactionModel {
   final double amountMyr;
   final String? sourceAccountId;
   final String? destinationAccountId;
+  final String? transferPairId;
   final String? merchantOrCounterparty;
   final String? category;
   final String sourceChannel;
+  final String? paymentMethod;
+  final String? transferSubtype;
+  final bool isPendingReview;
   final String? referenceId;
   final String? dedupHash;
   final DateTime occurredAt;
@@ -141,9 +172,13 @@ class TransactionModel {
       amountMyr: _toDouble(row['amount_myr']),
       sourceAccountId: row['source_account_id'] as String?,
       destinationAccountId: row['destination_account_id'] as String?,
+      transferPairId: row['transfer_pair_id'] as String?,
       merchantOrCounterparty: row['merchant_or_counterparty'] as String?,
       category: row['category'] as String?,
       sourceChannel: (row['source_channel'] ?? 'MANUAL') as String,
+      paymentMethod: row['payment_method'] as String?,
+      transferSubtype: row['transfer_subtype'] as String?,
+      isPendingReview: _toBool(row['is_pending_review']),
       referenceId: row['reference_id'] as String?,
       dedupHash: row['dedup_hash'] as String?,
       occurredAt: _toDateTime(row['occurred_at']),
@@ -159,6 +194,8 @@ class BudgetModel {
     this.category,
     required this.limitMyr,
     required this.rolloverEnabled,
+    this.rolloverMode = 'NONE',
+    this.createdAt,
   });
 
   final String id;
@@ -167,15 +204,26 @@ class BudgetModel {
   final String? category;
   final double limitMyr;
   final bool rolloverEnabled;
+  final String rolloverMode; // NONE | WEEKLY | MONTHLY
+  final DateTime? createdAt;
+
+  String get effectiveRolloverMode {
+    if (rolloverMode != 'NONE') return rolloverMode;
+    return rolloverEnabled ? 'WEEKLY' : 'NONE';
+  }
 
   factory BudgetModel.fromRow(Map<String, dynamic> row) {
+    final enabled = _toBool(row['rollover_enabled']);
+    final mode = (row['rollover_mode'] as String?) ?? (enabled ? 'WEEKLY' : 'NONE');
     return BudgetModel(
       id: row['id'] as String,
       userId: (row['user_id'] ?? '') as String,
       period: (row['period'] ?? 'DAILY') as String,
       category: row['category'] as String?,
       limitMyr: _toDouble(row['limit_myr']),
-      rolloverEnabled: _toBool(row['rollover_enabled']),
+      rolloverEnabled: enabled,
+      rolloverMode: mode,
+      createdAt: _toNullableDateTime(row['created_at']),
     );
   }
 }
@@ -231,6 +279,67 @@ class SavingsGoalModel {
   }
 }
 
+class ReceiptModel {
+  const ReceiptModel({
+    required this.id,
+    required this.userId,
+    this.transactionId,
+    this.storagePath,
+    this.rawExtractedJson,
+    this.ocrRawText,
+    this.confidence,
+  });
+
+  final String id;
+  final String userId;
+  final String? transactionId;
+  final String? storagePath;
+  final String? rawExtractedJson;
+  final String? ocrRawText;
+  final double? confidence;
+
+  factory ReceiptModel.fromRow(Map<String, dynamic> row) {
+    return ReceiptModel(
+      id: row['id'] as String,
+      userId: (row['user_id'] ?? '') as String,
+      transactionId: row['transaction_id'] as String?,
+      storagePath: row['storage_path'] as String?,
+      rawExtractedJson: row['raw_extracted_json'] as String?,
+      ocrRawText: row['ocr_raw_text'] as String?,
+      confidence: row['confidence'] != null ? _toDouble(row['confidence']) : null,
+    );
+  }
+}
+
+class DeviceModel {
+  const DeviceModel({
+    required this.id,
+    required this.userId,
+    required this.deviceName,
+    required this.platform,
+    required this.lastSyncAt,
+    this.deviceId,
+  });
+
+  final String id;
+  final String userId;
+  final String deviceName;
+  final String platform;
+  final DateTime lastSyncAt;
+  final String? deviceId;
+
+  factory DeviceModel.fromRow(Map<String, dynamic> row) {
+    return DeviceModel(
+      id: row['id'] as String,
+      userId: (row['user_id'] ?? '') as String,
+      deviceName: (row['device_name'] ?? 'Unknown Device') as String,
+      platform: (row['platform'] ?? 'Device') as String,
+      lastSyncAt: _toDateTime(row['last_sync_at']),
+      deviceId: row['device_id'] as String?,
+    );
+  }
+}
+
 class ExtractedLineItem {
   const ExtractedLineItem({required this.description, required this.amount});
 
@@ -243,6 +352,11 @@ class ExtractedLineItem {
       amount: _toDouble(json['amount']),
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'description': description,
+        'amount': amount,
+      };
 }
 
 class ExtractedReceipt {
@@ -255,10 +369,18 @@ class ExtractedReceipt {
     this.occurredAt,
     this.referenceId,
     this.sourceInstitution,
+    this.paymentMethod,
+    this.senderName,
+    this.receiverName,
+    this.transferSubtype,
     this.suggestedCategory,
     this.sstAmount,
     this.serviceChargeAmount,
     this.lineItems = const [],
+    this.ocrRawText,
+    this.ocrEngine = 'CLOUD_AI',
+    this.imageBytes,
+    this.imageMimeType,
     required this.rawJson,
   });
 
@@ -270,13 +392,57 @@ class ExtractedReceipt {
   final DateTime? occurredAt;
   final String? referenceId;
   final String? sourceInstitution;
+  final String? paymentMethod;
+  final String? senderName;
+  final String? receiverName;
+  final String? transferSubtype;
   final String? suggestedCategory;
   final double? sstAmount;
   final double? serviceChargeAmount;
   final List<ExtractedLineItem> lineItems;
+  final String? ocrRawText;
+  final String ocrEngine; // ML_KIT | CLOUD_AI | QR
+  final Uint8List? imageBytes;
+  final String? imageMimeType;
   final String rawJson;
 
-  factory ExtractedReceipt.fromJson(Map<String, dynamic> json) {
+  ExtractedReceipt copyWith({
+    Uint8List? imageBytes,
+    String? imageMimeType,
+    String? ocrRawText,
+  }) {
+    return ExtractedReceipt(
+      kind: kind,
+      amountMyr: amountMyr,
+      suggestedType: suggestedType,
+      confidence: confidence,
+      merchantOrCounterparty: merchantOrCounterparty,
+      occurredAt: occurredAt,
+      referenceId: referenceId,
+      sourceInstitution: sourceInstitution,
+      paymentMethod: paymentMethod,
+      senderName: senderName,
+      receiverName: receiverName,
+      transferSubtype: transferSubtype,
+      suggestedCategory: suggestedCategory,
+      sstAmount: sstAmount,
+      serviceChargeAmount: serviceChargeAmount,
+      lineItems: lineItems,
+      ocrRawText: ocrRawText ?? this.ocrRawText,
+      ocrEngine: ocrEngine,
+      imageBytes: imageBytes ?? this.imageBytes,
+      imageMimeType: imageMimeType ?? this.imageMimeType,
+      rawJson: rawJson,
+    );
+  }
+
+  factory ExtractedReceipt.fromJson(
+    Map<String, dynamic> json, {
+    String ocrEngine = 'CLOUD_AI',
+    String? ocrRawText,
+    Uint8List? imageBytes,
+    String? imageMimeType,
+  }) {
     final items = (json['line_items'] as List<dynamic>? ?? const [])
         .whereType<Map<String, dynamic>>()
         .map(ExtractedLineItem.fromJson)
@@ -293,13 +459,71 @@ class ExtractedReceipt {
           : null,
       referenceId: json['reference_id'] as String?,
       sourceInstitution: json['source_institution'] as String?,
+      paymentMethod: json['payment_method'] as String?,
+      senderName: json['sender_name'] as String?,
+      receiverName: json['receiver_name'] as String?,
+      transferSubtype: json['transfer_subtype'] as String?,
       suggestedCategory: json['suggested_category'] as String?,
       sstAmount: json['sst_amount'] != null ? _toDouble(json['sst_amount']) : null,
       serviceChargeAmount: json['service_charge_amount'] != null
           ? _toDouble(json['service_charge_amount'])
           : null,
       lineItems: items,
+      ocrRawText: ocrRawText,
+      ocrEngine: ocrEngine,
+      imageBytes: imageBytes,
+      imageMimeType: imageMimeType,
       rawJson: jsonEncode(json),
+    );
+  }
+}
+
+class DedupMatch {
+  const DedupMatch({
+    required this.existing,
+    required this.reason,
+    required this.score,
+  });
+
+  final TransactionModel existing;
+  final String reason;
+  final double score; // 0.0 - 1.0
+}
+
+class TransferPairCandidate {
+  const TransferPairCandidate({
+    required this.outgoing,
+    required this.incoming,
+    required this.reason,
+  });
+
+  final TransactionModel outgoing;
+  final TransactionModel incoming;
+  final String reason;
+}
+
+class PendingNotificationItem {
+  const PendingNotificationItem({
+    required this.packageName,
+    required this.title,
+    required this.text,
+    required this.postedAt,
+  });
+
+  final String packageName;
+  final String title;
+  final String text;
+  final DateTime postedAt;
+
+  factory PendingNotificationItem.fromJson(Map<String, dynamic> json) {
+    final ts = json['posted_at'];
+    return PendingNotificationItem(
+      packageName: (json['package_name'] ?? '') as String,
+      title: (json['title'] ?? '') as String,
+      text: (json['text'] ?? '') as String,
+      postedAt: ts is int
+          ? DateTime.fromMillisecondsSinceEpoch(ts)
+          : DateTime.now(),
     );
   }
 }

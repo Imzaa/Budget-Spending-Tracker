@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/db_scope.dart';
 import '../data/models.dart';
+import '../services/android_ime_guard.dart';
+import '../services/transfer_matcher.dart';
 import 'transaction_form_screen.dart';
 
 final _rmFormat = NumberFormat.currency(locale: 'ms_MY', symbol: 'RM ');
@@ -15,7 +17,15 @@ class TransactionsScreen extends StatefulWidget {
 }
 
 class _TransactionsScreenState extends State<TransactionsScreen> {
+  final _searchCtrl = TextEditingController();
   String _filter = 'ALL';
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -39,11 +49,43 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
       ),
       body: Column(
         children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+            child: TextField(
+              controller: _searchCtrl,
+              autocorrect: false,
+              enableSuggestions: false,
+              enableIMEPersonalizedLearning: false,
+              enableInlinePrediction: false,
+              smartDashesType: SmartDashesType.disabled,
+              smartQuotesType: SmartQuotesType.disabled,
+              inputFormatters: [
+                AntiResurrectionInputFormatter.forController(_searchCtrl),
+              ],
+              decoration: InputDecoration(
+                hintText: 'Search merchant, category, ref...',
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: _query.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.clear),
+                        onPressed: () {
+                          _searchCtrl.value = TextEditingValue.empty;
+                          setState(() => _query = '');
+                        },
+                      )
+                    : null,
+                border: const OutlineInputBorder(),
+                isDense: true,
+              ),
+              onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
+            ),
+          ),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             child: Row(
-              children: ['ALL', 'EXPENSE', 'INCOME', 'TRANSFER'].map((f) {
+              children: ['ALL', 'EXPENSE', 'INCOME', 'TRANSFER', 'PENDING']
+                  .map((f) {
                 return Padding(
                   padding: const EdgeInsets.only(right: 8),
                   child: ChoiceChip(
@@ -59,18 +101,34 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
             child: StreamBuilder<List<AccountModel>>(
               stream: repo.watchAccounts(),
               builder: (context, accSnap) {
-                final accountMap = {
-                  for (final a in accSnap.data ?? const <AccountModel>[]) a.id: a
-                };
+                final accounts = accSnap.data ?? const <AccountModel>[];
+                final accountMap = {for (final a in accounts) a.id: a};
                 return StreamBuilder<List<TransactionModel>>(
                   stream: repo.watchTransactions(limit: 300),
                   builder: (context, txSnap) {
                     final all = txSnap.data ?? const <TransactionModel>[];
-                    final items = _filter == 'ALL'
-                        ? all
-                        : all.where((t) => t.type == _filter).toList();
+                    final transferPairs =
+                        TransferMatcher.findUnlinkedPairs(all, accounts);
 
-                    if (items.isEmpty) {
+                    final filteredByType = _filter == 'ALL'
+                        ? all
+                        : _filter == 'PENDING'
+                            ? all.where((t) => t.isPendingReview).toList()
+                            : all.where((t) => t.type == _filter).toList();
+
+                    final items = _query.isEmpty
+                        ? filteredByType
+                        : filteredByType.where((t) {
+                            final text = [
+                              t.merchantOrCounterparty ?? '',
+                              t.category ?? '',
+                              t.referenceId ?? '',
+                              t.paymentMethod ?? '',
+                            ].join(' ').toLowerCase();
+                            return text.contains(_query);
+                          }).toList();
+
+                    if (items.isEmpty && transferPairs.isEmpty) {
                       return Center(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
@@ -79,7 +137,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                             const SizedBox(height: 12),
                             Text(
                               _filter == 'ALL'
-                                  ? 'No transactions yet'
+                                  ? 'No matching transactions'
                                   : 'No ${_filter.toLowerCase()} transactions',
                             ),
                             const SizedBox(height: 12),
@@ -94,98 +152,157 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                       );
                     }
 
-                    return ListView.builder(
+                    return ListView(
                       padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
-                      itemCount: items.length,
-                      itemBuilder: (context, index) {
-                        final tx = items[index];
-                        final src = accountMap[tx.sourceAccountId]?.name;
-                        final dst = accountMap[tx.destinationAccountId]?.name;
-                        final details = tx.type == 'TRANSFER'
-                            ? '${src ?? 'Account'} → ${dst ?? 'Account'}'
-                            : [
-                                ?tx.category,
-                                ?src,
-                                tx.sourceChannel,
-                              ].join(' · ');
-
-                        return Card(
-                          child: ListTile(
-                            leading: CircleAvatar(
-                              child: Icon(
-                                tx.type == 'TRANSFER'
-                                    ? Icons.swap_horiz
-                                    : tx.type == 'INCOME'
-                                        ? Icons.arrow_downward
-                                        : Icons.arrow_upward,
+                      children: [
+                        if (transferPairs.isNotEmpty) ...[
+                          Card(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .secondaryContainer,
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Owner Transfer Pair Detected (${transferPairs.length})',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleSmall
+                                        ?.copyWith(fontWeight: FontWeight.bold),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    '${transferPairs.first.reason} — exclude from spending?',
+                                    style:
+                                        Theme.of(context).textTheme.bodySmall,
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Align(
+                                    alignment: Alignment.centerRight,
+                                    child: FilledButton.tonalIcon(
+                                      onPressed: () =>
+                                          repo.convertPairToTransfer(
+                                        transferPairs.first,
+                                      ),
+                                      icon: const Icon(
+                                        Icons.swap_horiz,
+                                        size: 18,
+                                      ),
+                                      label: const Text('Link as Transfer'),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                            title: Text(
-                              tx.merchantOrCounterparty ??
-                                  (tx.type == 'TRANSFER'
-                                      ? 'Owner Transfer'
-                                      : tx.category ?? tx.type),
-                            ),
-                            subtitle: Text(
-                              '$details\n${DateFormat('d MMM yyyy, HH:mm').format(tx.occurredAt)}',
-                            ),
-                            isThreeLine: true,
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  '${tx.type == 'EXPENSE' ? '-' : tx.type == 'INCOME' ? '+' : ''}${_rmFormat.format(tx.amountMyr)}',
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .titleSmall
-                                      ?.copyWith(
-                                        color: tx.type == 'EXPENSE'
-                                            ? Theme.of(context)
-                                                .colorScheme
-                                                .error
-                                            : tx.type == 'INCOME'
-                                                ? Colors.green.shade700
-                                                : Theme.of(context)
-                                                    .colorScheme
-                                                    .primary,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                ),
-                                IconButton(
-                                  tooltip: 'Delete',
-                                  icon: const Icon(Icons.delete_outline, size: 20),
-                                  onPressed: () async {
-                                    final ok = await showDialog<bool>(
-                                      context: context,
-                                      builder: (ctx) => AlertDialog(
-                                        title: const Text('Delete transaction?'),
-                                        content: const Text(
-                                          'Account balances will be adjusted automatically.',
-                                        ),
-                                        actions: [
-                                          TextButton(
-                                            onPressed: () =>
-                                                Navigator.of(ctx).pop(false),
-                                            child: const Text('Cancel'),
-                                          ),
-                                          FilledButton(
-                                            onPressed: () =>
-                                                Navigator.of(ctx).pop(true),
-                                            child: const Text('Delete'),
-                                          ),
-                                        ],
-                                      ),
-                                    );
-                                    if (ok == true) {
-                                      await repo.softDeleteTransaction(tx);
-                                    }
-                                  },
-                                ),
-                              ],
-                            ),
                           ),
-                        );
-                      },
+                          const SizedBox(height: 8),
+                        ],
+                        ...items.map((tx) {
+                          final src = accountMap[tx.sourceAccountId]?.name;
+                          final dst = accountMap[tx.destinationAccountId]?.name;
+                          final details = tx.type == 'TRANSFER'
+                              ? [
+                                  '${src ?? 'Account'} → ${dst ?? 'Account'}',
+                                  ?tx.transferSubtype,
+                                ].join(' · ')
+                              : [
+                                  ?tx.category,
+                                  ?src,
+                                  ?tx.paymentMethod,
+                                  tx.sourceChannel,
+                                  if (tx.isPendingReview) 'Pending review',
+                                ].join(' · ');
+
+                          return Card(
+                            child: ListTile(
+                              onTap: () => openTransactionForm(
+                                context,
+                                repo: repo,
+                                existing: tx,
+                                sourceChannel: tx.sourceChannel,
+                              ),
+                              leading: CircleAvatar(
+                                child: Icon(
+                                  tx.type == 'TRANSFER'
+                                      ? Icons.swap_horiz
+                                      : tx.type == 'INCOME'
+                                          ? Icons.arrow_downward
+                                          : Icons.arrow_upward,
+                                ),
+                              ),
+                              title: Text(
+                                tx.merchantOrCounterparty ??
+                                    (tx.type == 'TRANSFER'
+                                        ? 'Owner Transfer'
+                                        : tx.category ?? tx.type),
+                              ),
+                              subtitle: Text(
+                                '$details\n${DateFormat('d MMM yyyy, HH:mm').format(tx.occurredAt)}',
+                              ),
+                              isThreeLine: true,
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    '${tx.type == 'EXPENSE' ? '-' : tx.type == 'INCOME' ? '+' : ''}${_rmFormat.format(tx.amountMyr)}',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleSmall
+                                        ?.copyWith(
+                                          color: tx.type == 'EXPENSE'
+                                              ? Theme.of(context)
+                                                  .colorScheme
+                                                  .error
+                                              : tx.type == 'INCOME'
+                                                  ? Colors.green.shade700
+                                                  : Theme.of(context)
+                                                      .colorScheme
+                                                      .primary,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Delete',
+                                    icon: const Icon(
+                                      Icons.delete_outline,
+                                      size: 20,
+                                    ),
+                                    onPressed: () async {
+                                      final ok = await showDialog<bool>(
+                                        context: context,
+                                        builder: (ctx) => AlertDialog(
+                                          title: const Text(
+                                              'Delete transaction?'),
+                                          content: const Text(
+                                            'Account balances will be adjusted automatically.',
+                                          ),
+                                          actions: [
+                                            TextButton(
+                                              onPressed: () =>
+                                                  Navigator.of(ctx).pop(false),
+                                              child: const Text('Cancel'),
+                                            ),
+                                            FilledButton(
+                                              onPressed: () =>
+                                                  Navigator.of(ctx).pop(true),
+                                              child: const Text('Delete'),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                      if (ok == true) {
+                                        await repo.softDeleteTransaction(tx);
+                                      }
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        }),
+                      ],
                     );
                   },
                 );

@@ -1,6 +1,9 @@
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:budget_tracking/data/models.dart' show TransactionModel;
+import 'package:budget_tracking/services/merchant_categorizer.dart';
 import 'package:budget_tracking/services/recurring_detector.dart';
 import 'package:budget_tracking/services/statement_parser.dart';
 
@@ -58,6 +61,35 @@ void main() {
       ].join('\n');
       final result = statementParser.parseCsv(csv);
       expect(result.rows, hasLength(1));
+    });
+
+    test('rejects invalid Excel bytes gracefully', () {
+      expect(
+        () => statementParser.parseExcel(Uint8List.fromList([1, 2, 3, 4])),
+        throwsA(isA<StatementImportException>()),
+      );
+    });
+
+    test('parses Malaysian bank email alert body', () {
+      final parsed = statementParser.parseNotificationEmailText(
+        'You have paid RM32.50 to JAYA GROCER via FPX ref FPX778899 on 04 Dec 2026.',
+        from: 'noreply@maybank2u.com.my',
+      );
+      expect(parsed, isNotNull);
+      expect(parsed!.amountMyr, 32.50);
+      expect(parsed.institution, 'Maybank');
+      expect(parsed.referenceId, 'FPX778899');
+      expect(parsed.direction, 'EXPENSE');
+    });
+  });
+
+  group('MerchantCategorizer', () {
+    test('maps common Malaysian merchants to categories', () {
+      expect(MerchantCategorizer.suggestCategory('ZUS COFFEE'), 'FOOD');
+      expect(MerchantCategorizer.suggestCategory('PETRONAS SETEL'), 'TRANSPORT');
+      expect(MerchantCategorizer.suggestCategory('99 SPEEDMART'), 'GROCERIES');
+      expect(MerchantCategorizer.suggestCategory('TENAGA NASIONAL'), 'BILLS');
+      expect(MerchantCategorizer.suggestCategory('SHOPEE MALAYSIA'), 'SHOPPING');
     });
   });
 

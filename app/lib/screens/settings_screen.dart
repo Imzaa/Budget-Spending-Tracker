@@ -3,16 +3,78 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../data/budget_repository.dart';
 import '../data/db_scope.dart';
 import '../data/models.dart';
 import '../services/data_export.dart';
+import '../services/device_service.dart';
 import '../services/recurring_detector.dart';
 import '../widgets/account_form_dialog.dart';
 
 final _rmFormat = NumberFormat.currency(locale: 'ms_MY', symbol: 'RM ');
 
-class SettingsScreen extends StatelessWidget {
+class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  bool _onDeviceOnly = false;
+  bool _backupReceipts = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPrefs();
+  }
+
+  Future<void> _loadPrefs() async {
+    final onDev = await DeviceService.instance.getOnDeviceOcrOnly();
+    final backup = await DeviceService.instance.getBackupReceiptsToCloud();
+    if (!mounted) return;
+    setState(() {
+      _onDeviceOnly = onDev;
+      _backupReceipts = backup;
+    });
+  }
+
+  Future<void> _confirmEraseAllData(
+    BuildContext context,
+    BudgetRepository repo,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete All Financial Data?'),
+        content: const Text(
+          'PDPA Right to Erasure: This permanently deletes all your accounts, transactions, budgets, goals, and receipts across all synced devices.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Delete Everything'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && context.mounted) {
+      await repo.deleteAllUserData();
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('All financial data deleted.')),
+        );
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -65,34 +127,102 @@ class SettingsScreen extends StatelessWidget {
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,
               ),
+              trailing: TextButton(
+                onPressed: () => context.pushNamed('devices'),
+                child: const Text('Devices'),
+              ),
             ),
           ),
           const SizedBox(height: 20),
           Text(
-            'Data & Privacy',
+            'Payment Automation',
             style: Theme.of(context).textTheme.titleMedium,
           ),
           const SizedBox(height: 8),
           Card(
-            child: ListTile(
-              leading: const Icon(Icons.upload_file_outlined),
-              title: const Text('Import bank statement (CSV)'),
-              subtitle: const Text(
-                  'Maybank2u / CIMB Clicks / e-wallet exports — '
-                  'parsed on-device, duplicates skipped'),
-              onTap: () => context.pushNamed('import'),
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.notifications_active_outlined),
+                  title: const Text('Auto-Capture Payments'),
+                  subtitle: const Text(
+                    'Android bank notification listener, email alert parser & Share Sheet',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.pushNamed('auto-capture'),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.upload_file_outlined),
+                  title: const Text('Import Statement (CSV / Excel / PDF)'),
+                  subtitle: const Text(
+                    'Maybank2u, CIMB Clicks, TNG, GXBank — duplicates skipped',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.pushNamed('import'),
+                ),
+              ],
             ),
           ),
+          const SizedBox(height: 20),
+          Text(
+            'Privacy & PDPA Controls',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
           Card(
-            child: ListTile(
-              leading: const Icon(Icons.download_outlined),
-              title: const Text('Export my data (CSV)'),
-              subtitle: const Text(
-                  'PDPA data portability — accounts, transactions, '
-                  'goals as CSV via the share sheet'),
-              onTap: repo == null
-                  ? null
-                  : () => exportAllData(context, repo),
+            child: Column(
+              children: [
+                SwitchListTile(
+                  title: const Text('On-device OCR only'),
+                  subtitle: const Text(
+                    'Never send receipt images to Gemini Cloud AI (ML Kit only)',
+                  ),
+                  value: _onDeviceOnly,
+                  onChanged: (v) async {
+                    await DeviceService.instance.setOnDeviceOcrOnly(v);
+                    if (mounted) setState(() => _onDeviceOnly = v);
+                  },
+                ),
+                const Divider(height: 1),
+                SwitchListTile(
+                  title: const Text('Back up receipt images to cloud'),
+                  subtitle: const Text(
+                    'Encrypted per-user storage so receipts appear on all devices',
+                  ),
+                  value: _backupReceipts,
+                  onChanged: (v) async {
+                    await DeviceService.instance.setBackupReceiptsToCloud(v);
+                    if (mounted) setState(() => _backupReceipts = v);
+                  },
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.download_outlined),
+                  title: const Text('Export my data (CSV)'),
+                  subtitle: const Text(
+                    'PDPA data portability — accounts, transactions, goals',
+                  ),
+                  onTap: repo == null ? null : () => exportAllData(context, repo),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: Icon(
+                    Icons.delete_forever_outlined,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                  title: Text(
+                    'Delete all my financial data',
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                  subtitle: const Text('PDPA right to erasure'),
+                  onTap: repo == null
+                      ? null
+                      : () => _confirmEraseAllData(context, repo),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 20),
@@ -110,13 +240,13 @@ class SettingsScreen extends StatelessWidget {
                 final recurring =
                     detectRecurringPayments(snap.data ?? const []);
                 if (recurring.isEmpty) {
-                  return Card(
+                  return const Card(
                     child: ListTile(
-                      leading: const Icon(Icons.event_repeat),
-                      title: const Text('No recurring payments detected'),
-                      subtitle: const Text(
-                          'Subscriptions and bills (Netflix, telco) appear '
-                          'here once there are 3+ regular occurrences.'),
+                      leading: Icon(Icons.event_repeat),
+                      title: Text('No recurring payments detected'),
+                      subtitle: Text(
+                        'Subscriptions and bills (Netflix, telco) appear here once there are 3+ regular occurrences.',
+                      ),
                     ),
                   );
                 }
@@ -187,6 +317,11 @@ class SettingsScreen extends StatelessWidget {
                   children: accounts.map((acc) {
                     return Card(
                       child: ListTile(
+                        onTap: () => showAccountFormDialog(
+                          context,
+                          repo: repo,
+                          existing: acc,
+                        ),
                         title: Text(acc.name),
                         subtitle: Text(
                           [
@@ -207,18 +342,17 @@ class SettingsScreen extends StatelessWidget {
                                   ?.copyWith(fontWeight: FontWeight.bold),
                             ),
                             IconButton(
-                              tooltip: 'Edit',
-                              icon: const Icon(Icons.edit_outlined, size: 20),
-                              onPressed: () => showAccountFormDialog(
+                              tooltip: 'Delete account',
+                              icon: Icon(
+                                Icons.delete_outline,
+                                size: 20,
+                                color: Theme.of(context).colorScheme.error,
+                              ),
+                              onPressed: () => confirmAndDeleteAccount(
                                 context,
                                 repo: repo,
-                                existing: acc,
+                                account: acc,
                               ),
-                            ),
-                            IconButton(
-                              tooltip: 'Delete',
-                              icon: const Icon(Icons.delete_outline, size: 20),
-                              onPressed: () => repo.softDeleteAccount(acc.id),
                             ),
                           ],
                         ),

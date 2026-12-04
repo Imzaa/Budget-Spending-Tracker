@@ -7,6 +7,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/budget_repository.dart';
 import '../data/db_scope.dart';
+import '../services/device_service.dart';
+import '../services/receipt_ocr_pipeline.dart';
 import 'transaction_form_screen.dart';
 
 class ScanScreen extends StatefulWidget {
@@ -21,7 +23,16 @@ class _ScanScreenState extends State<ScanScreen> {
   Uint8List? _imageBytes;
   String _mimeType = 'image/jpeg';
   bool _extracting = false;
+  bool _onDeviceOnly = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    DeviceService.instance.getOnDeviceOcrOnly().then((v) {
+      if (mounted) setState(() => _onDeviceOnly = v);
+    });
+  }
 
   String _guessMimeType(String? pathOrName) {
     final lower = (pathOrName ?? '').toLowerCase();
@@ -59,16 +70,19 @@ class _ScanScreenState extends State<ScanScreen> {
   Future<void> _runExtraction(
     BudgetRepository repo,
     Uint8List bytes,
-    String mimeType,
-  ) async {
+    String mimeType, {
+    bool forceCloud = false,
+  }) async {
     setState(() {
       _extracting = true;
       _error = null;
     });
     try {
-      final extracted = await repo.extractReceipt(
+      final extracted = await ReceiptOcrPipeline.process(
+        repo: repo,
         bytes: bytes,
         mimeType: mimeType,
+        forceCloud: forceCloud,
       );
       if (!mounted) return;
       final saved = await openTransactionForm(
@@ -131,7 +145,9 @@ class _ScanScreenState extends State<ScanScreen> {
                         ),
                         const SizedBox(height: 6),
                         Text(
-                          'Gemini extracts merchant, MYR total, SST, reference ID, and detects owner-to-owner transfers. You always confirm before saving.',
+                          _onDeviceOnly
+                              ? 'Privacy mode: On-device ML Kit OCR only (images never leave your phone).'
+                              : 'On-device ML Kit OCR runs first (free & offline), with Gemini Cloud AI fallback for tricky receipts.',
                           textAlign: TextAlign.center,
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
@@ -145,7 +161,7 @@ class _ScanScreenState extends State<ScanScreen> {
                 const LinearProgressIndicator(),
                 const SizedBox(height: 8),
                 const Text(
-                  'Extracting receipt details with Gemini...',
+                  'Scanning receipt & detecting merchant / DuitNow details...',
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 16),
@@ -183,14 +199,26 @@ class _ScanScreenState extends State<ScanScreen> {
                   onPressed: () =>
                       _runExtraction(repo, _imageBytes!, _mimeType),
                   icon: const Icon(Icons.refresh),
-                  label: const Text('Retry Extraction'),
+                  label: const Text('Re-scan'),
                 ),
+                if (!_onDeviceOnly) ...[
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: () => _runExtraction(
+                      repo,
+                      _imageBytes!,
+                      _mimeType,
+                      forceCloud: true,
+                    ),
+                    icon: const Icon(Icons.auto_awesome),
+                    label: const Text('Enhance with Gemini Cloud AI'),
+                  ),
+                ],
               ],
               const SizedBox(height: 16),
               const Divider(),
               const SizedBox(height: 8),
               if (!kIsWeb) ...[
-                // Live EMVCo/DuitNow QR decode happens fully on-device.
                 FilledButton.tonalIcon(
                   onPressed: _extracting
                       ? null

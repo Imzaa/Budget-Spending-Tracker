@@ -1,6 +1,11 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
-/// Statement row parsed from a bank/e-wallet export.
+import 'package:excel/excel.dart';
+
+import '../data/budget_repository.dart';
+
+/// Statement row parsed from a bank/e-wallet export (CSV, XLSX, or PDF).
 class StatementRow {
   StatementRow({
     required this.date,
@@ -33,25 +38,34 @@ class StatementImportResult {
   });
 
   final List<StatementRow> rows;
-  final List<int> skippedLines; // 1-based line numbers
+  final List<int> skippedLines; // 1-based line/row numbers
 }
 
-/// Parses CSV statements from Malaysian banks and e-wallets.
-///
-/// Supported formats (auto-detected per line, tolerating headers and
-/// bank chrome):
-/// - Maybank2u savings/current: `Date,Description,Amount,Balance`
-/// - CIMB Clicks: `Transaction Date,Description,Amount` (Dr/Cr suffix)
-/// - Generic 3-4 column: date, description, amount[, balance]
-///
-/// Amount signs: parentheses like "(45.20)", minus "-45.20", or
-/// trailing "Dr"/"Cr" markers are all handled.
+/// Parsed Malaysian bank/e-wallet email notification.
+class ParsedEmailTransaction {
+  const ParsedEmailTransaction({
+    required this.amountMyr,
+    required this.direction, // 'EXPENSE' | 'INCOME'
+    this.merchant,
+    this.referenceId,
+    this.institution,
+    this.paymentMethod,
+  });
+
+  final double amountMyr;
+  final String direction;
+  final String? merchant;
+  final String? referenceId;
+  final String? institution;
+  final String? paymentMethod;
+}
+
+/// Parses CSV, Excel (.xlsx), and PDF bank/e-wallet statements plus
+/// Malaysian bank/e-wallet email notification bodies.
 StatementParser statementParser = StatementParser();
 
 class StatementParser {
-  /// Parses a full CSV file's contents. Lines that don't match any
-  /// known shape (headers, separators, footers) are skipped and
-  /// reported, not fatal.
+  /// Parses a full CSV file's contents.
   StatementImportResult parseCsv(String contents) {
     final lines = const LineSplitter().convert(contents);
     final rows = <StatementRow>[];
@@ -59,10 +73,9 @@ class StatementParser {
 
     for (var i = 0; i < lines.length; i++) {
       final line = lines[i].trim();
-      if (line.isEmpty) {
-        continue;
-      }
-      final row = _parseLine(line);
+      if (line.isEmpty) continue;
+      final cells = _splitCsvLine(line);
+      final row = _parseCells(cells);
       if (row == null) {
         skipped.add(i + 1);
       } else {
@@ -72,21 +85,199 @@ class StatementParser {
 
     if (rows.isEmpty) {
       throw StatementImportException(
-          'No transaction rows found — is this a bank statement CSV?');
+        'No transaction rows found — is this a bank statement CSV?',
+      );
     }
     return StatementImportResult(rows: rows, skippedLines: skipped);
   }
 
-  StatementRow? _parseLine(String line) {
-    // Split on commas, honoring quoted fields.
-    final cells = _splitCsvLine(line);
-    if (cells.length < 3) return null;
+  /// Parses an Excel (.xlsx) bank/e-wallet statement using pure-Dart `excel`.
+  StatementImportResult parseExcel(Uint8List bytes) {
+    final Excel workbook;
+    try {
+      workbook = Excel.decodeBytes(bytes);
+    } catch (e) {
+      throw StatementImportException(
+        'Could not decode Excel file (.xlsx required): $e',
+      );
+    }
 
-    // Try each (dateIdx, descIdx, amountIdx, balanceIdx) shape.
+    final rows = <StatementRow>[];
+    final skipped = <int>[];
+    var rowNumber = 0;
+
+    for (final sheet in workbook.tables.values) {
+      for (final rawRow in sheet.rows) {
+        rowNumber++;
+        final cells = rawRow
+            .map((cell) => _cellToString(cell?.value))
+            .where((s) => s.isNotEmpty)
+            .toList();
+        if (cells.length < 3) {
+          if (cells.isNotEmpty) skipped.add(rowNumber);
+          continue;
+        }
+        final row = _parseCells(cells);
+        if (row == null) {
+          skipped.add(rowNumber);
+        } else {
+          rows.add(row);
+        }
+      }
+    }
+
+    if (rows.isEmpty) {
+      throw StatementImportException(
+        'No transaction rows found in Excel sheets.',
+      );
+    }
+    return StatementImportResult(rows: rows, skippedLines: skipped);
+  }
+
+  /// Parses a PDF bank/e-wallet statement via the `extract-receipt` Edge Function.
+  Future<StatementImportResult> parsePdfViaCloud(
+    BudgetRepository repo,
+    Uint8List bytes,
+  ) async {
+    final rawRows = await repo.extractPdfStatement(bytes: bytes);
+    final rows = <StatementRow>[];
+    final skipped = <int>[];
+
+    for (var i = 0; i < rawRows.length; i++) {
+      final item = rawRows[i];
+      final date = _parseDate((item['date'] ?? '').toString().trim());
+      final desc = (item['description'] ?? '').toString().trim();
+      final amt = (item['amount'] as num?)?.toDouble() ??
+          double.tryParse((item['amount'] ?? '').toString());
+      final dir = (item['direction'] ?? 'OUT').toString().toUpperCase();
+      if (date == null || desc.isEmpty || amt == null || amt <= 0) {
+        skipped.add(i + 1);
+        continue;
+      }
+      rows.add(
+        StatementRow(
+          date: date,
+          description: desc,
+          amount: amt.abs(),
+          direction: dir == 'IN' ? 'IN' : 'OUT',
+        ),
+      );
+    }
+
+    if (rows.isEmpty) {
+      throw StatementImportException(
+        'No transaction rows extracted from the PDF statement.',
+      );
+    }
+    return StatementImportResult(rows: rows, skippedLines: skipped);
+  }
+
+  /// On-device parser for Malaysian bank/e-wallet notification emails
+  /// (Maybank2u, CIMB OCTO, TNG eWallet, GXBank, Grab, Shopee, Public Bank, RHB, HLB).
+  ParsedEmailTransaction? parseNotificationEmailText(
+    String body, {
+    String from = '',
+  }) {
+    final text = body.trim();
+    if (text.isEmpty) return null;
+
+    final amountMatch = RegExp(
+      r'(?:RM|MYR)\s*([\d,]+(?:\.\d{2})?)',
+      caseSensitive: false,
+    ).firstMatch(text);
+    if (amountMatch == null) return null;
+
+    final amount = double.tryParse(amountMatch.group(1)!.replaceAll(',', ''));
+    if (amount == null || amount <= 0) return null;
+
+    final combined = '$from $text'.toLowerCase();
+    String? institution;
+    String paymentMethod = 'FPX';
+    if (combined.contains('maybank') || combined.contains('mae')) {
+      institution = 'Maybank';
+      paymentMethod = 'DuitNow';
+    } else if (combined.contains('cimb') || combined.contains('octo')) {
+      institution = 'CIMB';
+      paymentMethod = 'DuitNow';
+    } else if (combined.contains('tng') || combined.contains('touch')) {
+      institution = 'Touch \'n Go eWallet';
+      paymentMethod = 'E-Wallet';
+    } else if (combined.contains('gxbank')) {
+      institution = 'GXBank';
+      paymentMethod = 'DuitNow';
+    } else if (combined.contains('grab')) {
+      institution = 'GrabPay';
+      paymentMethod = 'E-Wallet';
+    } else if (combined.contains('shopee')) {
+      institution = 'ShopeePay';
+      paymentMethod = 'E-Wallet';
+    } else if (combined.contains('public bank') || combined.contains('pbengage')) {
+      institution = 'Public Bank';
+    } else if (combined.contains('rhb')) {
+      institution = 'RHB';
+    } else if (combined.contains('hong leong') || combined.contains('hlb')) {
+      institution = 'Hong Leong Bank';
+    }
+
+    final merchantMatch = RegExp(
+      r'(?:paid to|transfer to|order from|to|at|merchant|beneficiary)\s*:?\s*([A-Z0-9 .&\x27\/-]{2,50})',
+      caseSensitive: false,
+    ).firstMatch(text);
+    var merchant = merchantMatch?.group(1)?.trim();
+    if (merchant != null) {
+      merchant = merchant
+          .replaceAll(
+            RegExp(r'\b(via|on|ref|reference|date|time|status)\b.*$',
+                caseSensitive: false),
+            '',
+          )
+          .trim();
+      if (merchant.length < 2) merchant = null;
+    }
+
+    final refMatch = RegExp(
+      r'(?:ref(?:erence)?(?:\s*no\.?)?|txn\s*id|order\s*(?:id|sn)|duitnow\s*ref|fpx\s*ref)[\s:#-]*([A-Z0-9-]{6,32})',
+      caseSensitive: false,
+    ).firstMatch(text);
+
+    final isIncoming = RegExp(
+      r'\b(received|credited|incoming|deposit|refund)\b',
+      caseSensitive: false,
+    ).hasMatch(text);
+
+    return ParsedEmailTransaction(
+      amountMyr: amount,
+      direction: isIncoming ? 'INCOME' : 'EXPENSE',
+      merchant: merchant,
+      referenceId: refMatch?.group(1)?.trim(),
+      institution: institution,
+      paymentMethod: paymentMethod,
+    );
+  }
+
+  String _cellToString(CellValue? value) {
+    if (value == null) return '';
+    return switch (value) {
+      TextCellValue(:final value) => value.text ?? value.toString(),
+      IntCellValue(:final value) => value.toString(),
+      DoubleCellValue(:final value) => value.toString(),
+      DateCellValue(:final year, :final month, :final day) =>
+        '${year.toString().padLeft(4, '0')}-${month.toString().padLeft(2, '0')}-${day.toString().padLeft(2, '0')}',
+      DateTimeCellValue(:final year, :final month, :final day) =>
+        '${year.toString().padLeft(4, '0')}-${month.toString().padLeft(2, '0')}-${day.toString().padLeft(2, '0')}',
+      BoolCellValue(:final value) => value.toString(),
+      FormulaCellValue(:final formula) => formula,
+      _ => value.toString(),
+    }.trim();
+  }
+
+  StatementRow? _parseCells(List<String> cells) {
+    if (cells.length < 3) return null;
     final shapes = [
       [0, 1, 2, 3], // Date, Description, Amount, Balance
       [1, 2, 0, 4], // CIMB: ref, date, desc, amount, balance
       [1, 3, 2, null], // some e-wallet exports
+      [0, 1, 3, 4], // Date, Description, Debit/Credit split fallback
     ];
     for (final shape in shapes) {
       final row = _tryShape(cells, shape);
@@ -112,12 +303,10 @@ class StatementParser {
 
     final description = cells[descIdx].trim();
     if (description.isEmpty) return null;
-
-    // Reject header lines that made it here.
     if (_looksLikeHeader(description)) return null;
 
     final (amount, direction) = _parseAmount(cells[amountIdx].trim());
-    if (amount == null) return null;
+    if (amount == null || amount <= 0) return null;
 
     double? balance;
     if (balanceIdx != null && balanceIdx < cells.length) {
@@ -134,7 +323,6 @@ class StatementParser {
   }
 
   DateTime? _parseDate(String raw) {
-    // 31/12/2026, 31-12-2026, 2026-12-31, 31 Dec 2026, 31DEC2026
     final patterns = [
       RegExp(r'^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})$'),
       RegExp(r'^(\d{4})-(\d{1,2})-(\d{1,2})$'),
@@ -145,7 +333,8 @@ class StatementParser {
       if (match == null) continue;
       if (pattern == patterns[1]) {
         return DateTime.tryParse(
-            '${match.group(1)}-${_pad(match.group(2)!)}-${_pad(match.group(3)!)}');
+          '${match.group(1)}-${_pad(match.group(2)!)}-${_pad(match.group(3)!)}',
+        );
       }
       if (pattern == patterns[0]) {
         final d = int.parse(match.group(1)!);
@@ -153,11 +342,13 @@ class StatementParser {
         final y = int.parse(match.group(3)!);
         return DateTime(y, m, d);
       }
-      // "31 Dec 2026" style
       final month = _monthFromName(match.group(2)!);
       if (month == null) return null;
-      return DateTime(int.parse(match.group(3)!), month,
-          int.parse(match.group(1)!));
+      return DateTime(
+        int.parse(match.group(3)!),
+        month,
+        int.parse(match.group(1)!),
+      );
     }
     return null;
   }
@@ -166,24 +357,29 @@ class StatementParser {
 
   int? _monthFromName(String name) {
     const months = [
-      'jan', 'feb', 'mar', 'apr', 'may', 'jun',
-      'jul', 'aug', 'sep', 'oct', 'nov', 'dec'
+      'jan',
+      'feb',
+      'mar',
+      'apr',
+      'may',
+      'jun',
+      'jul',
+      'aug',
+      'sep',
+      'oct',
+      'nov',
+      'dec',
     ];
     final idx = months.indexOf(name.toLowerCase().substring(0, 3));
     return idx < 0 ? null : idx + 1;
   }
 
-  /// Returns (absolute amount, direction). Handles:
-  /// -45.20 | (45.20) | 45.20- | 45.20 Dr | 45.20 Cr | +45.20
-  /// Positive unmarked amounts are credits (IN) — bank statement
-  /// convention: credits increase the account balance.
   (double?, String) _parseAmount(String raw) {
     var text = raw.replaceAll(' ', '').replaceAll(',', '');
-    String direction = 'IN';
+    var direction = 'IN';
 
     if (text.isEmpty) return (null, direction);
 
-    // Trailing Dr/Cr marker (CIMB style).
     if (text.toLowerCase().endsWith('cr')) {
       direction = 'IN';
       text = text.substring(0, text.length - 2);
@@ -192,14 +388,12 @@ class StatementParser {
       text = text.substring(0, text.length - 2);
     }
 
-    // Parentheses = negative.
     var negative = false;
     if (text.startsWith('(') && text.endsWith(')')) {
       negative = true;
       text = text.substring(1, text.length - 1);
     }
 
-    // Trailing minus (some European-style exports).
     if (text.endsWith('-')) {
       negative = true;
       text = text.substring(0, text.length - 1);
@@ -207,11 +401,11 @@ class StatementParser {
     if (text.startsWith('+')) {
       text = text.substring(1);
     }
+    text = text.replaceFirst(RegExp(r'^(RM|MYR)', caseSensitive: false), '');
 
     final value = double.tryParse(text);
     if (value == null) return (null, direction);
     if (negative || text.startsWith('-')) {
-      // Negative amount in a bank statement = debit = money out.
       return (value.abs(), 'OUT');
     }
     return (value.abs(), direction);

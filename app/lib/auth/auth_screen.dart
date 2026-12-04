@@ -1,5 +1,9 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../services/android_ime_guard.dart';
 
 /// Sign-in / sign-up screen. Shown until a Supabase session exists.
 /// PowerSync connects in the background after sign-in; sync problems are
@@ -183,110 +187,149 @@ class _AuthScreenState extends State<AuthScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isAndroid = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
     return Scaffold(
       body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 400),
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Form(
-              key: _formKey,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    'Budget Tracking',
-                    style: Theme.of(context).textTheme.headlineMedium,
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 32),
-                  if (_isSignUp) ...[
+        child: SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 400),
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Form(
+                key: _formKey,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Budget Tracking',
+                      style: Theme.of(context).textTheme.headlineMedium,
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 32),
+                    if (_isSignUp) ...[
+                      TextFormField(
+                        controller: _nameController,
+                        decoration: const InputDecoration(
+                          labelText: 'Name (optional)',
+                          border: OutlineInputBorder(),
+                        ),
+                        textCapitalization: TextCapitalization.words,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        enableIMEPersonalizedLearning: false,
+                        enableInlinePrediction: false,
+                        smartDashesType: SmartDashesType.disabled,
+                        smartQuotesType: SmartQuotesType.disabled,
+                        inputFormatters: [
+                          AntiResurrectionInputFormatter.forController(
+                            _nameController,
+                          ),
+                        ],
+                        autofillHints: const [AutofillHints.name],
+                      ),
+                      const SizedBox(height: 16),
+                    ],
                     TextFormField(
-                      controller: _nameController,
+                      controller: _emailController,
                       decoration: const InputDecoration(
-                        labelText: 'Name (optional)',
+                        labelText: 'Email',
                         border: OutlineInputBorder(),
                       ),
-                      textCapitalization: TextCapitalization.words,
-                      autofillHints: const [AutofillHints.name],
+                      keyboardType: isAndroid
+                          ? TextInputType.visiblePassword
+                          : TextInputType.emailAddress,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      enableIMEPersonalizedLearning: false,
+                      enableInlinePrediction: false,
+                      smartDashesType: SmartDashesType.disabled,
+                      smartQuotesType: SmartQuotesType.disabled,
+                      inputFormatters: [
+                        AntiResurrectionInputFormatter.forController(
+                          _emailController,
+                        ),
+                      ],
+                      autofillHints: const [AutofillHints.email],
+                      validator: _validateEmail,
                     ),
                     const SizedBox(height: 16),
-                  ],
-                  TextFormField(
-                    controller: _emailController,
-                    decoration: const InputDecoration(
-                      labelText: 'Email',
-                      border: OutlineInputBorder(),
+                    TextFormField(
+                      controller: _passwordController,
+                      obscureText: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Password',
+                        border: OutlineInputBorder(),
+                      ),
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      enableIMEPersonalizedLearning: false,
+                      enableInlinePrediction: false,
+                      smartDashesType: SmartDashesType.disabled,
+                      smartQuotesType: SmartQuotesType.disabled,
+                      inputFormatters: [
+                        AntiResurrectionInputFormatter.forController(
+                          _passwordController,
+                        ),
+                      ],
+                      autofillHints: const [AutofillHints.password],
+                      validator: _validatePassword,
+                      onFieldSubmitted: (_) => _busy ? null : _submit(),
                     ),
-                    keyboardType: TextInputType.emailAddress,
-                    autofillHints: const [AutofillHints.email],
-                    validator: _validateEmail,
-                  ),
-                  const SizedBox(height: 16),
-                  TextFormField(
-                    controller: _passwordController,
-                    obscureText: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Password',
-                      border: OutlineInputBorder(),
-                    ),
-                    autofillHints: const [AutofillHints.password],
-                    validator: _validatePassword,
-                    onFieldSubmitted: (_) => _busy ? null : _submit(),
-                  ),
-                  const SizedBox(height: 24),
-                  if (_error != null) ...[
-                    Text(
-                      _error!,
-                      style: TextStyle(
-                          color: Theme.of(context).colorScheme.error),
-                    ),
-                    const SizedBox(height: 16),
-                  ],
-                  if (_info != null) ...[
-                    Text(_info!),
-                    const SizedBox(height: 16),
-                  ],
-                  if (_canResendConfirmation) ...[
-                    OutlinedButton(
-                      onPressed:
-                          (_busy || _isResendCoolingDown) ? null : _resendConfirmation,
-                      child: _isResendCoolingDown
-                          ? Text(
-                              'Resend available in '
-                              '${_resendAvailableAt!.difference(DateTime.now()).inSeconds + 1}s',
+                    const SizedBox(height: 24),
+                    if (_error != null) ...[
+                      Text(
+                        _error!,
+                        style: TextStyle(
+                            color: Theme.of(context).colorScheme.error),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
+                    if (_info != null) ...[
+                      Text(_info!),
+                      const SizedBox(height: 16),
+                    ],
+                    if (_canResendConfirmation) ...[
+                      OutlinedButton(
+                        onPressed: (_busy || _isResendCoolingDown)
+                            ? null
+                            : _resendConfirmation,
+                        child: _isResendCoolingDown
+                            ? Text(
+                                'Resend available in '
+                                '${_resendAvailableAt!.difference(DateTime.now()).inSeconds + 1}s',
+                              )
+                            : const Text('Resend confirmation email'),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    FilledButton(
+                      onPressed: _busy ? null : _submit,
+                      child: _busy
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
                             )
-                          : const Text('Resend confirmation email'),
+                          : Text(_isSignUp ? 'Create account' : 'Sign in'),
                     ),
-                    const SizedBox(height: 12),
-                  ],
-                  FilledButton(
-                    onPressed: _busy ? null : _submit,
-                    child: _busy
-                        ? const SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : Text(_isSignUp ? 'Create account' : 'Sign in'),
-                  ),
-                  const SizedBox(height: 8),
+                    const SizedBox(height: 8),
                     TextButton(
-                    onPressed: _busy
-                        ? null
-                        : () => setState(() {
-                              _isSignUp = !_isSignUp;
-                              _error = null;
-                              _info = null;
-                              _canResendConfirmation = false;
-                              _resendAvailableAt = null;
-                            }),
-                    child: Text(_isSignUp
-                        ? 'Already have an account? Sign in'
-                        : 'New here? Create an account'),
-                  ),
-                ],
+                      onPressed: _busy
+                          ? null
+                          : () => setState(() {
+                                _isSignUp = !_isSignUp;
+                                _error = null;
+                                _info = null;
+                                _canResendConfirmation = false;
+                                _resendAvailableAt = null;
+                              }),
+                      child: Text(_isSignUp
+                          ? 'Already have an account? Sign in'
+                          : 'New here? Create an account'),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

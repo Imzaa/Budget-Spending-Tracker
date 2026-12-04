@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/budget_repository.dart';
 import '../data/models.dart';
+import '../services/android_ime_guard.dart';
 
 Future<void> showAccountFormDialog(
   BuildContext context, {
@@ -12,6 +13,43 @@ Future<void> showAccountFormDialog(
     context: context,
     builder: (_) => _AccountFormDialog(repo: repo, existing: existing),
   );
+}
+
+Future<bool> confirmAndDeleteAccount(
+  BuildContext context, {
+  required BudgetRepository repo,
+  required AccountModel account,
+}) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text('Delete "${account.name}"?'),
+      content: const Text(
+        'This removes the bank/e-wallet account from your list. Existing transaction history is kept.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: Theme.of(ctx).colorScheme.error,
+          ),
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: const Text('Delete'),
+        ),
+      ],
+    ),
+  );
+  if (confirmed != true) return false;
+
+  final messenger = context.mounted ? ScaffoldMessenger.maybeOf(context) : null;
+  await repo.softDeleteAccount(account.id);
+  messenger?.showSnackBar(
+    SnackBar(content: Text('Deleted "${account.name}"')),
+  );
+  return true;
 }
 
 class _AccountFormDialog extends StatefulWidget {
@@ -33,6 +71,20 @@ class _AccountFormDialogState extends State<_AccountFormDialog> {
   late String _accountType;
   late bool _isOwnerRegistered;
   bool _saving = false;
+  String? _error;
+
+  static const _quickInstitutions = <String>[
+    'Maybank',
+    'CIMB',
+    'Touch \'n Go eWallet',
+    'GXBank',
+    'Public Bank',
+    'RHB',
+    'Hong Leong Bank',
+    'GrabPay',
+    'ShopeePay',
+    'Cash',
+  ];
 
   @override
   void initState() {
@@ -57,9 +109,34 @@ class _AccountFormDialogState extends State<_AccountFormDialog> {
     super.dispose();
   }
 
+  void _pickInstitution(String value) {
+    _institutionController.value = TextEditingValue(
+      text: value,
+      selection: TextSelection.collapsed(offset: value.length),
+    );
+    if (_nameController.text.trim().isEmpty) {
+      _nameController.value = TextEditingValue(
+        text: value,
+        selection: TextSelection.collapsed(offset: value.length),
+      );
+    }
+    if (value.contains('eWallet') ||
+        value == 'GrabPay' ||
+        value == 'ShopeePay') {
+      setState(() => _accountType = 'EWALLET');
+    } else if (value == 'Cash') {
+      setState(() => _accountType = 'CASH');
+    } else {
+      setState(() => _accountType = 'BANK');
+    }
+  }
+
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
     try {
       await widget.repo.upsertAccount(
         id: widget.existing?.id,
@@ -71,6 +148,35 @@ class _AccountFormDialogState extends State<_AccountFormDialog> {
         isOwnerRegistered: _isOwnerRegistered,
       );
       if (mounted) Navigator.of(context).pop();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = 'Could not save account: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _delete() async {
+    final existing = widget.existing;
+    if (existing == null) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final deleted = await confirmAndDeleteAccount(
+        context,
+        repo: widget.repo,
+        account: existing,
+      );
+      if (deleted && mounted) {
+        Navigator.of(context).pop();
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = 'Could not delete account: $e');
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -86,6 +192,7 @@ class _AccountFormDialogState extends State<_AccountFormDialog> {
           key: _formKey,
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               TextFormField(
                 controller: _nameController,
@@ -94,11 +201,21 @@ class _AccountFormDialogState extends State<_AccountFormDialog> {
                   hintText: 'e.g. Maybank MAE, TNG eWallet, Cash',
                   border: OutlineInputBorder(),
                 ),
+                autocorrect: false,
+                enableSuggestions: false,
+                enableIMEPersonalizedLearning: false,
+                enableInlinePrediction: false,
+                smartDashesType: SmartDashesType.disabled,
+                smartQuotesType: SmartQuotesType.disabled,
+                inputFormatters: [
+                  AntiResurrectionInputFormatter.forController(_nameController),
+                ],
                 validator: (v) =>
                     (v == null || v.trim().isEmpty) ? 'Name is required' : null,
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
+                key: ValueKey('type_$_accountType'),
                 initialValue: _accountType,
                 decoration: const InputDecoration(
                   labelText: 'Account Type',
@@ -117,35 +234,38 @@ class _AccountFormDialogState extends State<_AccountFormDialog> {
                 },
               ),
               const SizedBox(height: 12),
-              Autocomplete<String>(
-                // Seed the field once with the saved value; the field's own
-                // controller manages all later edits.
-                initialValue:
-                    TextEditingValue(text: widget.existing?.institution ?? ''),
-                optionsBuilder: (value) {
-                  if (value.text.isEmpty) return kMalaysianInstitutions;
-                  final q = value.text.toLowerCase();
-                  return kMalaysianInstitutions
-                      .where((i) => i.toLowerCase().contains(q));
-                },
-                onSelected: (v) => _institutionController.text = v,
-                fieldViewBuilder: (ctx, ctrl, focus, onSubmit) {
-                  // Keep our mirror controller in sync via onChanged only.
-                  // The previous implementation added a listener on every
-                  // rebuild; stale copies accumulated and re-applied deleted
-                  // text while typing.
-                  return TextFormField(
-                    controller: ctrl,
-                    focusNode: focus,
-                    onFieldSubmitted: (_) => onSubmit(),
-                    onChanged: (text) => _institutionController.text = text,
-                    decoration: const InputDecoration(
-                      labelText: 'Bank / E-Wallet',
-                      hintText: 'Maybank, CIMB, GXBank, TNG...',
-                      border: OutlineInputBorder(),
-                    ),
-                  );
-                },
+              TextFormField(
+                controller: _institutionController,
+                decoration: const InputDecoration(
+                  labelText: 'Bank / E-Wallet',
+                  hintText: 'Maybank, CIMB, GXBank, TNG...',
+                  border: OutlineInputBorder(),
+                ),
+                autocorrect: false,
+                enableSuggestions: false,
+                enableIMEPersonalizedLearning: false,
+                enableInlinePrediction: false,
+                smartDashesType: SmartDashesType.disabled,
+                smartQuotesType: SmartQuotesType.disabled,
+                inputFormatters: [
+                  AntiResurrectionInputFormatter.forController(
+                    _institutionController,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: _quickInstitutions
+                    .map(
+                      (inst) => ActionChip(
+                        label: Text(inst, style: const TextStyle(fontSize: 12)),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => _pickInstitution(inst),
+                      ),
+                    )
+                    .toList(),
               ),
               const SizedBox(height: 12),
               TextFormField(
@@ -155,8 +275,21 @@ class _AccountFormDialogState extends State<_AccountFormDialog> {
                   prefixText: 'RM ',
                   border: OutlineInputBorder(),
                 ),
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true, signed: true),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                  signed: true,
+                ),
+                autocorrect: false,
+                enableSuggestions: false,
+                enableIMEPersonalizedLearning: false,
+                enableInlinePrediction: false,
+                smartDashesType: SmartDashesType.disabled,
+                smartQuotesType: SmartQuotesType.disabled,
+                inputFormatters: [
+                  AntiResurrectionInputFormatter.forController(
+                    _balanceController,
+                  ),
+                ],
                 validator: (v) => double.tryParse(v?.trim() ?? '') == null
                     ? 'Enter a valid amount'
                     : null,
@@ -169,6 +302,15 @@ class _AccountFormDialogState extends State<_AccountFormDialog> {
                   hintText: 'Used to auto-detect self-transfers',
                   border: OutlineInputBorder(),
                 ),
+                autocorrect: false,
+                enableSuggestions: false,
+                enableIMEPersonalizedLearning: false,
+                enableInlinePrediction: false,
+                smartDashesType: SmartDashesType.disabled,
+                smartQuotesType: SmartQuotesType.disabled,
+                inputFormatters: [
+                  AntiResurrectionInputFormatter.forController(_aliasController),
+                ],
               ),
               const SizedBox(height: 8),
               SwitchListTile(
@@ -180,11 +322,27 @@ class _AccountFormDialogState extends State<_AccountFormDialog> {
                 value: _isOwnerRegistered,
                 onChanged: (v) => setState(() => _isOwnerRegistered = v),
               ),
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ],
             ],
           ),
         ),
       ),
       actions: [
+        if (isEdit)
+          TextButton.icon(
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.error,
+            ),
+            onPressed: _saving ? null : _delete,
+            icon: const Icon(Icons.delete_outline, size: 18),
+            label: const Text('Delete'),
+          ),
         TextButton(
           onPressed: _saving ? null : () => Navigator.of(context).pop(),
           child: const Text('Cancel'),

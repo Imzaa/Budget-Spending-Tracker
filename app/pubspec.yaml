@@ -33,6 +33,11 @@ dependencies:
   receive_sharing_intent: ^1.9.0
   file_picker: ^13.4.1
   share_plus: ^13.3.1
+  google_mlkit_text_recognition: ^1.0.3
+  flutter_local_notifications: ^23.0.4
+  excel: ^4.0.6
+  shared_preferences: ^2.5.6
+  sqlite_async: ^0.14.8
 
 dev_dependencies:
   flutter_test:

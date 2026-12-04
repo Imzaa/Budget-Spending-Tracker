@@ -11,6 +11,8 @@ import 'config.dart';
 import 'data/budget_repository.dart';
 import 'data/db_scope.dart';
 import 'powersync/db.dart';
+import 'screens/auto_capture_screen.dart';
+import 'screens/devices_screen.dart';
 import 'screens/goals_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/qr_scanner_screen.dart';
@@ -19,6 +21,8 @@ import 'screens/settings_screen.dart';
 import 'screens/statement_import_screen.dart';
 import 'screens/transactions_screen.dart';
 import 'services/emv_qr_parser.dart';
+import 'services/notification_alert_service.dart';
+import 'services/notification_capture_service.dart';
 import 'services/share_receiver.dart';
 
 Future<void> main() async {
@@ -28,6 +32,7 @@ Future<void> main() async {
     url: kSupabaseUrl,
     publishableKey: kSupabaseAnonKey,
   );
+  await NotificationAlertService.initialize();
 
   GoRouter.optionURLReflectsImperativeAPIs = true;
   runApp(const BudgetTrackingApp());
@@ -36,8 +41,6 @@ Future<void> main() async {
 final _rootNavigatorKey = GlobalKey<NavigatorState>();
 
 final goRouter = GoRouter(
-  // Key exposed to ShareReceiver events (no in-app context exists when
-  // the app is launched from the system share sheet).
   navigatorKey: _rootNavigatorKey,
   routes: [
     StatefulShellRoute.indexedStack(
@@ -101,6 +104,16 @@ final goRouter = GoRouter(
                 name: 'import',
                 builder: (context, state) => const StatementImportScreen(),
               ),
+              GoRoute(
+                path: 'auto-capture',
+                name: 'auto-capture',
+                builder: (context, state) => const AutoCaptureScreen(),
+              ),
+              GoRoute(
+                path: 'devices',
+                name: 'devices',
+                builder: (context, state) => const DevicesScreen(),
+              ),
             ],
           ),
         ]),
@@ -116,36 +129,42 @@ class BudgetTrackingApp extends StatefulWidget {
   State<BudgetTrackingApp> createState() => _BudgetTrackingAppState();
 }
 
-class _BudgetTrackingAppState extends State<BudgetTrackingApp> {
+class _BudgetTrackingAppState extends State<BudgetTrackingApp>
+    with WidgetsBindingObserver {
   PowerSyncDatabase? _db;
   BudgetRepository? _repo;
   StreamSubscription<AuthState>? _authSub;
   StreamSubscription<SyncStatus>? _syncStatusSub;
   final ShareReceiver _shareReceiver = ShareReceiver();
   StreamSubscription<String>? _shareSub;
+  final ValueNotifier<String?> _syncErrorNotifier = ValueNotifier<String?>(null);
+
   bool _ready = false;
   bool _busy = false;
-  String? _syncError;
+  String? _pendingSharedImagePath;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final auth = Supabase.instance.client.auth;
     _authSub = auth.onAuthStateChange.listen(_onAuthState);
-    final session = auth.currentSession;
-    if (session != null) {
+    if (auth.currentSession != null) {
       _setSignedIn();
     }
-    // Share-sheet target: images shared from banking/e-wallet apps land
-    // here and route into the extraction flow (Android/iOS only).
     _shareReceiver.start();
     _shareSub = _shareReceiver.sharedImages.listen(_handleSharedImage);
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _repo != null) {
+      _runBackgroundMaintenance(_repo!);
+    }
+  }
+
   void _setSignedIn() {
-    // The app is usable the moment a session exists — offline-first.
-    // PowerSync connects in the background below.
-    if (mounted) setState(() => _ready = true);
+    if (mounted && !_ready) setState(() => _ready = true);
     _connect();
   }
 
@@ -169,6 +188,12 @@ class _BudgetTrackingAppState extends State<BudgetTrackingApp> {
     return text;
   }
 
+  void _setSyncError(String? next) {
+    if (_syncErrorNotifier.value != next) {
+      _syncErrorNotifier.value = next;
+    }
+  }
+
   Future<void> _connect() async {
     if (_busy) return;
     _busy = true;
@@ -181,30 +206,39 @@ class _BudgetTrackingAppState extends State<BudgetTrackingApp> {
           return;
         }
         _syncStatusSub?.cancel();
-        _syncStatusSub = db.statusStream.listen(
-          (status) {
-            if (!mounted) return;
-            final error = status.uploadError ?? status.downloadError;
-            setState(
-              () => _syncError = error == null ? null : _formatSyncError(error),
-            );
-          },
-        );
+        _syncStatusSub = db.statusStream.listen((status) {
+          if (!mounted) return;
+          final error = status.uploadError ?? status.downloadError;
+          _setSyncError(error == null ? null : _formatSyncError(error));
+        });
+        final repo = BudgetRepository(db: db);
         setState(() {
           _db = db;
-          _repo = BudgetRepository(db: db!);
-          _syncError = null;
+          _repo = repo;
         });
+        _setSyncError(null);
+
+        unawaited(NotificationAlertService.requestPermissions());
+        unawaited(_runBackgroundMaintenance(repo));
+        _drainPendingShare();
       }
 
-      // Connect sync in the background; local DB & UI remain usable even if sync fails.
       await connectDatabase(db);
     } catch (e) {
       if (mounted) {
-        setState(() => _syncError = 'Sync unavailable: ${_formatSyncError(e)}');
+        _setSyncError('Sync unavailable: ${_formatSyncError(e)}');
       }
     } finally {
       _busy = false;
+    }
+  }
+
+  Future<void> _runBackgroundMaintenance(BudgetRepository repo) async {
+    try {
+      await repo.upsertCurrentDevice();
+      await NotificationCaptureService.drainAndProcess(repo);
+    } catch (e) {
+      debugPrint('background maintenance skipped: $e');
     }
   }
 
@@ -215,7 +249,7 @@ class _BudgetTrackingAppState extends State<BudgetTrackingApp> {
     _db = null;
     _repo = null;
     if (signOut) _ready = false;
-    _syncError = null;
+    _setSyncError(null);
     if (db != null) {
       await closeDatabase(db, clearLocalData: signOut);
     }
@@ -224,28 +258,41 @@ class _BudgetTrackingAppState extends State<BudgetTrackingApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _authSub?.cancel();
     _syncStatusSub?.cancel();
     _shareSub?.cancel();
     _shareReceiver.dispose();
+    _syncErrorNotifier.dispose();
     final db = _db;
     if (db != null) closeDatabase(db);
     super.dispose();
   }
 
-  /// A receipt screenshot arrived via the system share sheet. Route it
-  /// through extraction + review once the user is signed in and the
-  /// local database is up.
+  void _drainPendingShare() {
+    final pending = _pendingSharedImagePath;
+    if (pending == null || !_ready || _repo == null) return;
+    _pendingSharedImagePath = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _handleSharedImage(pending);
+    });
+  }
+
   Future<void> _handleSharedImage(String path) async {
-    if (!_ready || _repo == null) return;
+    if (!_ready || _repo == null) {
+      _pendingSharedImagePath = path;
+      return;
+    }
     final repo = _repo!;
     final context = _rootNavigatorKey.currentContext;
-    if (context == null) return;
+    if (context == null) {
+      _pendingSharedImagePath = path;
+      return;
+    }
     try {
       final bytes = await File(path).readAsBytes();
-      final mimeType = path.toLowerCase().endsWith('.png')
-          ? 'image/png'
-          : 'image/jpeg';
+      final mimeType =
+          path.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
       if (!context.mounted) return;
       await handleSharedReceipt(context, repo, bytes, mimeType);
     } catch (e) {
@@ -259,43 +306,49 @@ class _BudgetTrackingAppState extends State<BudgetTrackingApp> {
       title: 'Budget Tracking',
       theme: ThemeData(colorSchemeSeed: Colors.green, useMaterial3: true),
       routerConfig: goRouter,
-      // Auth gate: opens the moment a Supabase session exists. PowerSync
-      // connects in the background; failures show as a banner, not a block.
       builder: (context, child) {
         if (!_ready) return const AuthScreen();
-        final shell = DatabaseScope(
-          repository: _repo,
-          syncError: _syncError,
-          child: child ?? const SizedBox.shrink(),
-        );
-        if (_syncError == null) return shell;
-        return Column(
-          children: [
-            SafeArea(
-              bottom: false,
-              child: MaterialBanner(
-                content: Text(
-                  _syncError!,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: () {
-                      setState(() => _syncError = null);
-                      _connect();
-                    },
-                    child: const Text('Retry'),
+        return ValueListenableBuilder<String?>(
+          valueListenable: _syncErrorNotifier,
+          builder: (context, syncError, shellChild) {
+            final scope = DatabaseScope(
+              repository: _repo,
+              syncError: syncError,
+              child: shellChild ?? const SizedBox.shrink(),
+            );
+            // Keep Column tree structurally invariant so background sync ticks
+            // never unmount screens, dialogs, or active TextField IME state.
+            return Column(
+              children: [
+                if (syncError != null)
+                  SafeArea(
+                    bottom: false,
+                    child: MaterialBanner(
+                      content: Text(
+                        syncError,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () {
+                            _setSyncError(null);
+                            _connect();
+                          },
+                          child: const Text('Retry'),
+                        ),
+                        TextButton(
+                          onPressed: () => _setSyncError(null),
+                          child: const Text('Dismiss'),
+                        ),
+                      ],
+                    ),
                   ),
-                  TextButton(
-                    onPressed: () => setState(() => _syncError = null),
-                    child: const Text('Dismiss'),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(child: shell),
-          ],
+                Expanded(child: scope),
+              ],
+            );
+          },
+          child: child,
         );
       },
     );

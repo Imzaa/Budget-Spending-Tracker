@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
@@ -5,6 +7,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import '../data/db_scope.dart';
 import '../data/models.dart';
 import '../services/emv_qr_parser.dart';
+import '../services/merchant_categorizer.dart';
 import 'transaction_form_screen.dart';
 
 /// Live DuitNow / EMVCo QR scanner. Decodes entirely on-device; the
@@ -19,6 +22,7 @@ class QrScannerScreen extends StatefulWidget {
 class _QrScannerScreenState extends State<QrScannerScreen> {
   final MobileScannerController _controller = MobileScannerController();
   bool _navigated = false;
+  bool _hintShown = false;
 
   @override
   void dispose() {
@@ -39,15 +43,14 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
         return;
       }
     }
-    // Non-EMV QR (URL, text) — keep scanning, flash a hint.
     if (mounted && capture.barcodes.isNotEmpty && !_hintShown) {
       setState(() => _hintShown = true);
-      Future.delayed(const Duration(seconds: 3),
-          () => mounted ? setState(() => _hintShown = false) : null);
+      Future.delayed(
+        const Duration(seconds: 3),
+        () => mounted ? setState(() => _hintShown = false) : null,
+      );
     }
   }
-
-  bool _hintShown = false;
 
   @override
   Widget build(BuildContext context) {
@@ -88,8 +91,6 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
   }
 }
 
-/// Result sheet shown after a successful decode: what we read, and
-/// continue to the pre-filled transaction form.
 class QrResultScreen extends StatelessWidget {
   const QrResultScreen({super.key, required this.data});
 
@@ -107,20 +108,32 @@ class QrResultScreen extends StatelessWidget {
     if (context.mounted) context.goNamed('home');
   }
 
-  /// Maps the on-device QR decode into the same pre-fill shape the
-  /// Gemini extraction produces, so the form handles both identically.
-  /// Confidence 1.0: every field comes from a lossless decode, not OCR.
-  ExtractedReceipt _asExtractedReceipt() => ExtractedReceipt(
-        kind: data.isValidDuitNow ? 'PAYMENT_CONFIRMATION' : 'UNKNOWN',
-        amountMyr: data.amountMyr ?? 0,
-        suggestedType: 'EXPENSE',
-        confidence: 1.0,
-        merchantOrCounterparty: data.merchantName,
-        occurredAt: DateTime.now(),
-        referenceId: data.referenceId,
-        suggestedCategory: null,
-        rawJson: data.raw,
-      );
+  ExtractedReceipt _asExtractedReceipt() {
+    final category = MerchantCategorizer.suggestCategory(
+      data.merchantName,
+      fallback: 'OTHER',
+    );
+    return ExtractedReceipt(
+      kind: data.isValidDuitNow ? 'PAYMENT_CONFIRMATION' : 'UNKNOWN',
+      amountMyr: data.amountMyr ?? 0,
+      suggestedType: 'EXPENSE',
+      confidence: 1.0,
+      merchantOrCounterparty: data.merchantName,
+      occurredAt: DateTime.now(),
+      referenceId: data.referenceId,
+      paymentMethod: data.isValidDuitNow ? 'DuitNow QR' : null,
+      suggestedCategory: category,
+      ocrEngine: 'QR',
+      rawJson: jsonEncode({
+        'emv_raw': data.raw,
+        'merchant_name': data.merchantName,
+        'merchant_city': data.merchantCity,
+        'amount_myr': data.amountMyr,
+        'reference_id': data.referenceId,
+        'is_duitnow': data.isValidDuitNow,
+      }),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {

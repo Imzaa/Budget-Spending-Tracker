@@ -1,22 +1,34 @@
+import 'dart:async';
+
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:uuid/uuid.dart';
 
 import '../data/budget_repository.dart';
 import '../data/models.dart';
+import '../services/android_ime_guard.dart';
+import '../services/merchant_categorizer.dart';
+import '../services/notification_alert_service.dart';
+import '../services/receipt_ocr_pipeline.dart';
+import '../services/transfer_matcher.dart';
 import '../widgets/account_form_dialog.dart';
 
 Future<bool?> openTransactionForm(
   BuildContext context, {
   required BudgetRepository repo,
   ExtractedReceipt? extracted,
+  TransactionModel? existing,
   String sourceChannel = 'MANUAL',
+  String? initialType,
 }) {
   return Navigator.of(context).push<bool>(
     MaterialPageRoute(
       builder: (_) => TransactionFormScreen(
         repo: repo,
         extracted: extracted,
+        existing: existing,
         sourceChannel: sourceChannel,
+        initialType: initialType,
       ),
     ),
   );
@@ -27,12 +39,16 @@ class TransactionFormScreen extends StatefulWidget {
     super.key,
     required this.repo,
     this.extracted,
+    this.existing,
     this.sourceChannel = 'MANUAL',
+    this.initialType,
   });
 
   final BudgetRepository repo;
   final ExtractedReceipt? extracted;
+  final TransactionModel? existing;
   final String sourceChannel;
+  final String? initialType;
 
   @override
   State<TransactionFormScreen> createState() => _TransactionFormScreenState();
@@ -44,75 +60,106 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
   final _merchantCtrl = TextEditingController();
   final _refCtrl = TextEditingController();
 
+  ExtractedReceipt? _extracted;
+  ReceiptModel? _existingReceipt;
+  String? _receiptSignedUrl;
+
   String _type = 'EXPENSE';
   String _category = 'FOOD';
+  String? _paymentMethod;
+  String? _transferSubtype;
   String? _sourceAccountId;
   String? _destinationAccountId;
   DateTime _occurredAt = DateTime.now();
+  bool _isPendingReview = false;
   bool _saving = false;
-  bool _isDuplicateWarning = false;
+  bool _enhancingCloud = false;
+  List<DedupMatch> _dupMatches = const [];
   String? _f4Hint;
   List<AccountModel> _accounts = const [];
 
   @override
   void initState() {
     super.initState();
+    _extracted = widget.extracted;
     _initFields();
+  }
+
+  String? _validAccountId(String? id, List<AccountModel> accounts) {
+    if (id == null) return null;
+    return accounts.any((a) => a.id == id) ? id : null;
   }
 
   Future<void> _initFields() async {
     final accounts = await widget.repo.getAccounts();
-    final e = widget.extracted;
+    final existing = widget.existing;
+    final e = _extracted;
 
-    String type = 'EXPENSE';
-    String category = 'FOOD';
+    String type = widget.initialType ?? 'EXPENSE';
+    String category = type == 'TRANSFER' ? 'TRANSFER' : 'FOOD';
+    String? paymentMethod;
+    String? transferSubtype = type == 'TRANSFER' ? 'DuitNow' : null;
     String? srcId = accounts.isNotEmpty ? accounts.first.id : null;
     String? dstId;
     String? f4Hint;
+    bool pendingReview = false;
+    ReceiptModel? existingReceipt;
+    String? signedUrl;
 
-    if (e != null) {
-      type = e.suggestedType;
-      _amountCtrl.text = e.amountMyr > 0 ? e.amountMyr.toStringAsFixed(2) : '';
-      _merchantCtrl.text = e.merchantOrCounterparty ?? '';
-      _refCtrl.text = e.referenceId ?? '';
-      _occurredAt = e.occurredAt ?? DateTime.now();
-
-      final learned = await widget.repo.lookupLearnedCategory(
-        e.merchantOrCounterparty,
-      );
-      final rawCat = (learned ?? e.suggestedCategory ?? 'OTHER').toUpperCase();
+    if (existing != null) {
+      type = existing.type;
+      _amountCtrl.text = existing.amountMyr.toStringAsFixed(2);
+      _merchantCtrl.text = existing.merchantOrCounterparty ?? '';
+      _refCtrl.text = existing.referenceId ?? '';
+      _occurredAt = existing.occurredAt;
+      srcId = _validAccountId(existing.sourceAccountId, accounts) ?? srcId;
+      dstId = _validAccountId(existing.destinationAccountId, accounts);
+      paymentMethod = kPaymentMethods.contains(existing.paymentMethod)
+          ? existing.paymentMethod
+          : null;
+      transferSubtype = kTransferSubtypes.contains(existing.transferSubtype)
+          ? existing.transferSubtype
+          : (type == 'TRANSFER' ? 'DuitNow' : null);
+      pendingReview = existing.isPendingReview;
+      final rawCat = (existing.category ?? 'OTHER').toUpperCase();
       category = kTransactionCategories.contains(rawCat) ? rawCat : 'OTHER';
 
-      // F4: Auto-match owner accounts for source and destination
-      final matchedSource =
-          widget.repo.matchOwnerAccount(accounts, e.sourceInstitution);
-      final matchedDest =
-          widget.repo.matchOwnerAccount(accounts, e.merchantOrCounterparty);
-
-      if (matchedSource != null) {
-        srcId = matchedSource.id;
+      existingReceipt =
+          await widget.repo.getReceiptForTransaction(existing.id);
+      if (existingReceipt?.storagePath != null) {
+        signedUrl = await widget.repo
+            .getReceiptSignedUrl(existingReceipt!.storagePath!);
       }
-      if (matchedDest != null && matchedDest.id != srcId) {
-        dstId = matchedDest.id;
-        if (e.kind == 'TRANSFER_CONFIRMATION' || type == 'TRANSFER') {
-          type = 'TRANSFER';
-          category = 'TRANSFER';
-          f4Hint =
-              'Detected owner-to-owner transfer: ${matchedSource?.name ?? 'Source'} → ${matchedDest.name}';
-        }
-      } else if (type == 'TRANSFER' && accounts.length >= 2) {
-        dstId = accounts.firstWhere((a) => a.id != srcId).id;
-      }
+    } else if (e != null) {
+      await _applyExtracted(e, accounts, (
+        t,
+        cat,
+        pm,
+        sub,
+        sId,
+        dId,
+        hint,
+      ) {
+        type = t;
+        category = cat;
+        paymentMethod = pm;
+        transferSubtype = sub;
+        srcId = sId;
+        dstId = dId;
+        f4Hint = hint;
+      });
+    } else if (type == 'TRANSFER' && accounts.length >= 2) {
+      dstId = accounts.firstWhere((a) => a.id != srcId).id;
     }
 
-    bool dup = false;
-    if (e != null && e.amountMyr > 0) {
-      final hash = BudgetRepository.computeDedupHash(
+    List<DedupMatch> dupMatches = const [];
+    if (existing == null && e != null && e.amountMyr > 0) {
+      dupMatches = await widget.repo.findDuplicateMatches(
         amountMyr: e.amountMyr,
         occurredAt: _occurredAt,
         referenceId: e.referenceId,
+        merchant: e.merchantOrCounterparty,
       );
-      dup = await widget.repo.hasDuplicateTransaction(hash);
     }
 
     if (!mounted) return;
@@ -120,11 +167,145 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       _accounts = accounts;
       _type = type;
       _category = category;
-      _sourceAccountId = srcId;
-      _destinationAccountId = dstId;
+      _paymentMethod = paymentMethod;
+      _transferSubtype = transferSubtype;
+      _sourceAccountId = _validAccountId(srcId, accounts);
+      _destinationAccountId = _validAccountId(dstId, accounts);
       _f4Hint = f4Hint;
-      _isDuplicateWarning = dup;
+      _isPendingReview = pendingReview;
+      _dupMatches = dupMatches;
+      _existingReceipt = existingReceipt;
+      _receiptSignedUrl = signedUrl;
     });
+  }
+
+  Future<void> _applyExtracted(
+    ExtractedReceipt e,
+    List<AccountModel> accounts,
+    void Function(
+      String type,
+      String category,
+      String? paymentMethod,
+      String? transferSubtype,
+      String? srcId,
+      String? dstId,
+      String? f4Hint,
+    ) apply,
+  ) async {
+    var type = e.suggestedType;
+    _amountCtrl.text = e.amountMyr > 0 ? e.amountMyr.toStringAsFixed(2) : '';
+    _merchantCtrl.text = e.merchantOrCounterparty ?? '';
+    _refCtrl.text = e.referenceId ?? '';
+    _occurredAt = e.occurredAt ?? DateTime.now();
+
+    final learned = await widget.repo.lookupLearnedCategory(
+      e.merchantOrCounterparty,
+    );
+    final dirCat = MerchantCategorizer.suggestCategory(
+      e.merchantOrCounterparty,
+      fallback: 'OTHER',
+    );
+    final rawCat =
+        (learned ?? (dirCat != 'OTHER' ? dirCat : e.suggestedCategory) ?? 'OTHER')
+            .toUpperCase();
+    var category = kTransactionCategories.contains(rawCat) ? rawCat : 'OTHER';
+
+    final pm = kPaymentMethods.contains(e.paymentMethod) ? e.paymentMethod : null;
+    var srcId = accounts.isNotEmpty ? accounts.first.id : null;
+    String? dstId;
+    String? f4Hint;
+
+    final matchedSource =
+        TransferMatcher.matchOwnerAccount(accounts, e.sourceInstitution);
+    final matchedDest = TransferMatcher.matchOwnerAccount(
+      accounts,
+      e.receiverName ?? e.merchantOrCounterparty,
+    );
+    final profileMatch = TransferMatcher.matchesOwnerProfile(
+      e.receiverName ?? e.merchantOrCounterparty,
+      ownerDisplayName: widget.repo.userDisplayName,
+      ownerEmail: widget.repo.userEmail,
+    );
+
+    if (matchedSource != null) {
+      srcId = matchedSource.id;
+    }
+
+    if ((matchedDest != null && matchedDest.id != srcId) ||
+        profileMatch ||
+        e.kind == 'TRANSFER_CONFIRMATION' ||
+        type == 'TRANSFER') {
+      if (matchedDest != null && matchedDest.id != srcId) {
+        dstId = matchedDest.id;
+      } else if (accounts.length >= 2) {
+        dstId = accounts.firstWhere((a) => a.id != srcId).id;
+      }
+      if (matchedDest != null || profileMatch || type == 'TRANSFER') {
+        type = 'TRANSFER';
+        category = 'TRANSFER';
+        f4Hint = matchedDest != null
+            ? 'Detected owner-to-owner transfer: ${matchedSource?.name ?? 'Source'} → ${matchedDest.name}'
+            : 'Detected transfer to your own profile/account';
+      }
+    }
+
+    final srcAcc = accounts.where((a) => a.id == srcId).firstOrNull;
+    final dstAcc = accounts.where((a) => a.id == dstId).firstOrNull;
+    final subtype = type == 'TRANSFER'
+        ? (kTransferSubtypes.contains(e.transferSubtype)
+            ? e.transferSubtype
+            : TransferMatcher.inferTransferSubtype(
+                source: srcAcc,
+                destination: dstAcc,
+                rawText: e.ocrRawText,
+              ))
+        : null;
+
+    apply(type, category, pm, subtype, srcId, dstId, f4Hint);
+  }
+
+  Future<void> _enhanceWithCloudAi() async {
+    final bytes = _extracted?.imageBytes;
+    final mime = _extracted?.imageMimeType ?? 'image/jpeg';
+    if (bytes == null) return;
+
+    setState(() => _enhancingCloud = true);
+    try {
+      final cloud = await ReceiptOcrPipeline.process(
+        repo: widget.repo,
+        bytes: bytes,
+        mimeType: mime,
+        forceCloud: true,
+      );
+      if (!mounted) return;
+      _extracted = cloud;
+      await _applyExtracted(cloud, _accounts, (
+        t,
+        cat,
+        pm,
+        sub,
+        sId,
+        dId,
+        hint,
+      ) {
+        setState(() {
+          _type = t;
+          _category = cat;
+          _paymentMethod = pm;
+          _transferSubtype = sub;
+          _sourceAccountId = _validAccountId(sId, _accounts);
+          _destinationAccountId = _validAccountId(dId, _accounts);
+          _f4Hint = hint;
+        });
+      });
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Cloud AI enhancement failed: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _enhancingCloud = false);
+    }
   }
 
   @override
@@ -182,53 +363,129 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       }
     }
 
-    if (!forceDuplicate) {
-      final hash = BudgetRepository.computeDedupHash(
+    if (widget.existing == null && !forceDuplicate) {
+      final matches = await widget.repo.findDuplicateMatches(
         amountMyr: amount,
         occurredAt: _occurredAt,
         referenceId: _refCtrl.text,
+        merchant: _merchantCtrl.text,
       );
-      final isDup = await widget.repo.hasDuplicateTransaction(hash);
-      if (isDup && mounted) {
-        final proceed = await showDialog<bool>(
+      if (matches.isNotEmpty && mounted) {
+        final top = matches.first;
+        final choice = await showDialog<String>(
           context: context,
           builder: (ctx) => AlertDialog(
-            title: const Text('Possible duplicate'),
-            content: const Text(
-              'A transaction with the same amount and reference/time already exists. Save anyway?',
+            title: const Text('Possible Duplicate Detected'),
+            content: Text(
+              'Matched: ${top.existing.merchantOrCounterparty ?? top.existing.type} '
+              '(RM ${top.existing.amountMyr.toStringAsFixed(2)})\n'
+              'Reason: ${top.reason}\n\n'
+              'Would you like to merge this receipt into the existing transaction, or save separately?',
             ),
             actions: [
               TextButton(
-                onPressed: () => Navigator.of(ctx).pop(false),
+                onPressed: () => Navigator.of(ctx).pop('cancel'),
                 child: const Text('Cancel'),
               ),
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop('separate'),
+                child: const Text('Save separately'),
+              ),
               FilledButton(
-                onPressed: () => Navigator.of(ctx).pop(true),
-                child: const Text('Save anyway'),
+                onPressed: () => Navigator.of(ctx).pop('merge'),
+                child: const Text('Merge & enrich'),
               ),
             ],
           ),
         );
-        if (proceed != true) return;
-        return _save(forceDuplicate: true);
+        if (choice == 'cancel' || choice == null) return;
+        if (choice == 'separate') {
+          return _save(forceDuplicate: true);
+        }
+        if (choice == 'merge') {
+          setState(() => _saving = true);
+          try {
+            String? storagePath;
+            if (_extracted?.imageBytes != null) {
+              storagePath = await widget.repo.uploadReceiptImage(
+                receiptId: const Uuid().v4(),
+                bytes: _extracted!.imageBytes!,
+                mimeType: _extracted!.imageMimeType ?? 'image/jpeg',
+              );
+            }
+            await widget.repo.mergeIntoExistingTransaction(
+              existing: top.existing,
+              receipt: _extracted,
+              receiptStoragePath: storagePath,
+              newReferenceId: _refCtrl.text,
+              newPaymentMethod: _paymentMethod,
+              newMerchant: _merchantCtrl.text,
+            );
+            if (mounted) Navigator.of(context).pop(true);
+            return;
+          } finally {
+            if (mounted) setState(() => _saving = false);
+          }
+        }
       }
     }
 
     setState(() => _saving = true);
     try {
-      await widget.repo.addTransaction(
-        type: _type,
-        amountMyr: amount,
-        sourceAccountId: _sourceAccountId,
-        destinationAccountId: _type == 'TRANSFER' ? _destinationAccountId : null,
-        merchantOrCounterparty: _merchantCtrl.text,
-        category: _type == 'TRANSFER' ? 'TRANSFER' : _category,
-        sourceChannel: widget.sourceChannel,
-        referenceId: _refCtrl.text,
-        occurredAt: _occurredAt,
-        receipt: widget.extracted,
-        skipDedupHash: forceDuplicate,
-      );
+      if (widget.existing != null) {
+        await widget.repo.updateTransaction(
+          existing: widget.existing!,
+          type: _type,
+          amountMyr: amount,
+          sourceAccountId: _sourceAccountId,
+          destinationAccountId:
+              _type == 'TRANSFER' ? _destinationAccountId : null,
+          merchantOrCounterparty: _merchantCtrl.text,
+          category: _type == 'TRANSFER' ? 'TRANSFER' : _category,
+          paymentMethod: _paymentMethod,
+          transferSubtype: _type == 'TRANSFER' ? _transferSubtype : null,
+          isPendingReview: false,
+          referenceId: _refCtrl.text,
+          occurredAt: _occurredAt,
+        );
+      } else {
+        String? storagePath;
+        if (_extracted?.imageBytes != null) {
+          storagePath = await widget.repo.uploadReceiptImage(
+            receiptId: const Uuid().v4(),
+            bytes: _extracted!.imageBytes!,
+            mimeType: _extracted!.imageMimeType ?? 'image/jpeg',
+          );
+        }
+        await widget.repo.addTransaction(
+          type: _type,
+          amountMyr: amount,
+          sourceAccountId: _sourceAccountId,
+          destinationAccountId:
+              _type == 'TRANSFER' ? _destinationAccountId : null,
+          merchantOrCounterparty: _merchantCtrl.text,
+          category: _type == 'TRANSFER' ? 'TRANSFER' : _category,
+          sourceChannel: widget.sourceChannel,
+          paymentMethod: _paymentMethod,
+          transferSubtype: _type == 'TRANSFER' ? _transferSubtype : null,
+          isPendingReview: false,
+          referenceId: _refCtrl.text,
+          occurredAt: _occurredAt,
+          receipt: _extracted,
+          receiptStoragePath: storagePath,
+          skipDedupHash: forceDuplicate,
+        );
+      }
+
+      if (_type == 'EXPENSE') {
+        unawaited(
+          NotificationAlertService.checkBudgetsAfterExpense(
+            widget.repo,
+            category: _category,
+          ),
+        );
+      }
+
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
       if (!mounted) return;
@@ -242,13 +499,18 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final extracted = widget.extracted;
+    final extracted = _extracted;
     final scheme = Theme.of(context).colorScheme;
+    final isEdit = widget.existing != null;
 
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          extracted != null ? 'Confirm Extracted Receipt' : 'Add Transaction',
+          isEdit
+              ? (_isPendingReview ? 'Review Captured Payment' : 'Edit Transaction')
+              : (extracted != null
+                  ? 'Confirm Extracted Receipt'
+                  : 'Add Transaction'),
         ),
       ),
       body: Form(
@@ -256,9 +518,37 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            if (_receiptSignedUrl != null) ...[
+              Card(
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Image.network(
+                      _receiptSignedUrl!,
+                      height: 200,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, _, _) => const Padding(
+                        padding: EdgeInsets.all(16),
+                        child: Text('Receipt preview unavailable offline.'),
+                      ),
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.all(8),
+                      child: Text(
+                        'Encrypted Receipt Backup (Supabase Storage)',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
             if (extracted != null) ...[
               Card(
-                color: extracted.confidence >= 0.8
+                color: extracted.confidence >= 0.75
                     ? scheme.primaryContainer
                     : scheme.errorContainer,
                 child: Padding(
@@ -269,22 +559,24 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                       Row(
                         children: [
                           Icon(
-                            extracted.confidence >= 0.8
+                            extracted.confidence >= 0.75
                                 ? Icons.verified_outlined
                                 : Icons.warning_amber_rounded,
                             size: 20,
                           ),
                           const SizedBox(width: 8),
-                          Text(
-                            'AI Confidence: ${(extracted.confidence * 100).round()}% · ${extracted.kind}',
-                            style: Theme.of(context).textTheme.titleSmall,
+                          Expanded(
+                            child: Text(
+                              '${extracted.ocrEngine == 'ML_KIT' ? 'On-Device ML Kit' : extracted.ocrEngine == 'QR' ? 'DuitNow QR Decode' : 'Gemini Cloud AI'} · ${(extracted.confidence * 100).round()}% · ${extracted.kind}',
+                              style: Theme.of(context).textTheme.titleSmall,
+                            ),
                           ),
                         ],
                       ),
-                      if (extracted.confidence < 0.8) ...[
+                      if (extracted.confidence < 0.75) ...[
                         const SizedBox(height: 4),
                         const Text(
-                          'Low confidence — please double-check all fields before saving.',
+                          'Low confidence — verify every field or enhance with Cloud AI.',
                         ),
                       ],
                       if (extracted.sstAmount != null ||
@@ -304,15 +596,74 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                         const SizedBox(height: 8),
                         Text(
                           'Items (${extracted.lineItems.length}): '
-                          '${extracted.lineItems.take(4).map((i) => '${i.description} (RM ${i.amount.toStringAsFixed(2)})').join(', ')}',
+                          '${extracted.lineItems.take(5).map((i) => '${i.description} (RM ${i.amount.toStringAsFixed(2)})').join(', ')}',
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ],
+                      if (extracted.imageBytes != null &&
+                          extracted.ocrEngine != 'CLOUD_AI') ...[
+                        const SizedBox(height: 8),
+                        OutlinedButton.icon(
+                          onPressed:
+                              _enhancingCloud ? null : _enhanceWithCloudAi,
+                          icon: _enhancingCloud
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.auto_awesome, size: 16),
+                          label: Text(
+                            _enhancingCloud
+                                ? 'Enhancing...'
+                                : 'Enhance with Cloud AI',
+                          ),
+                        ),
+                      ],
+                      if (extracted.ocrRawText != null &&
+                          extracted.ocrRawText!.isNotEmpty)
+                        ExpansionTile(
+                          tilePadding: EdgeInsets.zero,
+                          title: const Text(
+                            'View raw OCR text',
+                            style: TextStyle(fontSize: 13),
+                          ),
+                          children: [
+                            Text(
+                              extracted.ocrRawText!,
+                              style: const TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
+                        ),
                     ],
                   ),
                 ),
               ),
               const SizedBox(height: 12),
+            ],
+            if (_existingReceipt?.ocrRawText != null &&
+                _existingReceipt!.ocrRawText!.isNotEmpty) ...[
+              ExpansionTile(
+                title: const Text('Stored Receipt OCR Text'),
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: Text(
+                      _existingReceipt!.ocrRawText!,
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 11,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
             ],
             if (_f4Hint != null) ...[
               Card(
@@ -327,15 +678,13 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
               ),
               const SizedBox(height: 12),
             ],
-            if (_isDuplicateWarning) ...[
+            if (_dupMatches.isNotEmpty) ...[
               Card(
                 color: scheme.errorContainer,
-                child: const ListTile(
-                  leading: Icon(Icons.copy_all),
-                  title: Text('Possible duplicate detected'),
-                  subtitle: Text(
-                    'A matching transaction with the same amount and reference/time already exists.',
-                  ),
+                child: ListTile(
+                  leading: const Icon(Icons.copy_all),
+                  title: const Text('Possible duplicate detected'),
+                  subtitle: Text(_dupMatches.first.reason),
                 ),
               ),
               const SizedBox(height: 12),
@@ -364,11 +713,14 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                   _type = v.first;
                   if (_type == 'TRANSFER') {
                     _category = 'TRANSFER';
+                    _transferSubtype ??= 'DuitNow';
                     if (_destinationAccountId == null && _accounts.length >= 2) {
                       _destinationAccountId = _accounts
                           .firstWhere((a) => a.id != _sourceAccountId)
                           .id;
                     }
+                  } else if (_category == 'TRANSFER') {
+                    _category = _type == 'INCOME' ? 'SALARY' : 'FOOD';
                   }
                 });
               },
@@ -383,6 +735,15 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
               ),
               keyboardType:
                   const TextInputType.numberWithOptions(decimal: true),
+              autocorrect: false,
+              enableSuggestions: false,
+              enableIMEPersonalizedLearning: false,
+              enableInlinePrediction: false,
+              smartDashesType: SmartDashesType.disabled,
+              smartQuotesType: SmartQuotesType.disabled,
+              inputFormatters: [
+                AntiResurrectionInputFormatter.forController(_amountCtrl),
+              ],
               validator: (v) {
                 final n = double.tryParse(v?.trim() ?? '');
                 if (n == null || n <= 0) return 'Enter an amount greater than 0';
@@ -401,6 +762,15 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                     : 'e.g. ZUS Coffee, Grab, Jaya Grocer',
                 border: const OutlineInputBorder(),
               ),
+              autocorrect: false,
+              enableSuggestions: false,
+              enableIMEPersonalizedLearning: false,
+              enableInlinePrediction: false,
+              smartDashesType: SmartDashesType.disabled,
+              smartQuotesType: SmartQuotesType.disabled,
+              inputFormatters: [
+                AntiResurrectionInputFormatter.forController(_merchantCtrl),
+              ],
             ),
             const SizedBox(height: 12),
             if (_accounts.isEmpty)
@@ -421,7 +791,8 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
               )
             else ...[
               DropdownButtonFormField<String>(
-                initialValue: _sourceAccountId,
+                key: ValueKey('src_${_accounts.length}_$_sourceAccountId'),
+                initialValue: _validAccountId(_sourceAccountId, _accounts),
                 decoration: InputDecoration(
                   labelText:
                       _type == 'INCOME' ? 'Into Account' : 'From Account',
@@ -442,7 +813,9 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
               if (_type == 'TRANSFER') ...[
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
-                  initialValue: _destinationAccountId,
+                  key: ValueKey('dst_${_accounts.length}_$_destinationAccountId'),
+                  initialValue:
+                      _validAccountId(_destinationAccountId, _accounts),
                   decoration: const InputDecoration(
                     labelText: 'To Owner Account *',
                     border: OutlineInputBorder(),
@@ -459,11 +832,25 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                       .toList(),
                   onChanged: (v) => setState(() => _destinationAccountId = v),
                 ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  key: ValueKey('sub_$_transferSubtype'),
+                  initialValue: _transferSubtype ?? 'DuitNow',
+                  decoration: const InputDecoration(
+                    labelText: 'Transfer Type (F4)',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: kTransferSubtypes
+                      .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                      .toList(),
+                  onChanged: (v) => setState(() => _transferSubtype = v),
+                ),
               ],
             ],
             if (_type != 'TRANSFER') ...[
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
+                key: ValueKey('cat_$_category'),
                 initialValue: _category,
                 decoration: const InputDecoration(
                   labelText: 'Category',
@@ -478,6 +865,25 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                 },
               ),
             ],
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String?>(
+              key: ValueKey('pm_$_paymentMethod'),
+              initialValue: _paymentMethod,
+              decoration: const InputDecoration(
+                labelText: 'Payment Method (optional)',
+                border: OutlineInputBorder(),
+              ),
+              items: [
+                const DropdownMenuItem<String?>(
+                  value: null,
+                  child: Text('Unspecified'),
+                ),
+                ...kPaymentMethods.map(
+                  (m) => DropdownMenuItem<String?>(value: m, child: Text(m)),
+                ),
+              ],
+              onChanged: (v) => setState(() => _paymentMethod = v),
+            ),
             const SizedBox(height: 12),
             ListTile(
               contentPadding: EdgeInsets.zero,
@@ -498,6 +904,15 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                 hintText: 'Used for duplicate detection',
                 border: OutlineInputBorder(),
               ),
+              autocorrect: false,
+              enableSuggestions: false,
+              enableIMEPersonalizedLearning: false,
+              enableInlinePrediction: false,
+              smartDashesType: SmartDashesType.disabled,
+              smartQuotesType: SmartQuotesType.disabled,
+              inputFormatters: [
+                AntiResurrectionInputFormatter.forController(_refCtrl),
+              ],
             ),
             const SizedBox(height: 24),
             FilledButton.icon(
@@ -509,7 +924,11 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.check),
-              label: Text(_saving ? 'Saving...' : 'Save Transaction'),
+              label: Text(
+                _saving
+                    ? 'Saving...'
+                    : (isEdit ? 'Update Transaction' : 'Save Transaction'),
+              ),
             ),
           ],
         ),

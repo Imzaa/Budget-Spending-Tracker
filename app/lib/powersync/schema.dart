@@ -1,6 +1,6 @@
 import 'package:powersync/powersync.dart';
 
-/// Client-side schema mirrored from supabase/migrations/0001_initial_schema.sql.
+/// Client-side schema mirrored from supabase/migrations/0001..0004.
 /// New tables/columns must be added here AND to the server migration, or
 /// synced rows will error on read.
 final schema = Schema([
@@ -31,9 +31,13 @@ final schema = Schema([
     Column.real('amount_myr'),
     Column.text('source_account_id'),
     Column.text('destination_account_id'),
+    Column.text('transfer_pair_id'),
     Column.text('merchant_or_counterparty'),
     Column.text('category'),
     Column.text('source_channel'),
+    Column.text('payment_method'),
+    Column.text('transfer_subtype'),
+    Column.integer('is_pending_review'),
     Column.text('reference_id'),
     Column.text('dedup_hash'),
     Column.text('occurred_at'),
@@ -48,6 +52,7 @@ final schema = Schema([
     Column.text('category'),
     Column.real('limit_myr'),
     Column.integer('rollover_enabled'),
+    Column.text('rollover_mode'),
     Column.text('created_at'),
     Column.text('updated_at'),
     Column.text('device_id'),
@@ -70,6 +75,7 @@ final schema = Schema([
     Column.text('transaction_id'),
     Column.text('storage_path'),
     Column.text('raw_extracted_json'),
+    Column.text('ocr_raw_text'),
     Column.real('confidence'),
     Column.text('created_at'),
     Column.text('updated_at'),
@@ -80,6 +86,29 @@ final schema = Schema([
     Column.text('user_id'),
     Column.text('merchant_pattern'),
     Column.text('category'),
+    Column.text('created_at'),
+    Column.text('updated_at'),
+    Column.text('device_id'),
+    Column.text('deleted_at'),
+  ]),
+  Table('devices', [
+    Column.text('user_id'),
+    Column.text('device_name'),
+    Column.text('platform'),
+    Column.text('last_sync_at'),
+    Column.text('created_at'),
+    Column.text('updated_at'),
+    Column.text('device_id'),
+    Column.text('deleted_at'),
+  ]),
+  Table('consents', [
+    Column.text('user_id'),
+    Column.text('provider'),
+    Column.text('institution_id'),
+    Column.text('institution_name'),
+    Column.text('status'),
+    Column.text('granted_at'),
+    Column.text('expires_at'),
     Column.text('created_at'),
     Column.text('updated_at'),
     Column.text('device_id'),

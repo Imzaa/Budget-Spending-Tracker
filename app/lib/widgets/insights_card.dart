@@ -2,8 +2,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/models.dart';
 
-/// Monthly insights: category breakdown with bars + burn-rate projection
-/// ("at this rate you'll exceed the daily budget on the Nth").
+/// Monthly & weekly spending insights (F3):
+/// - Weekly summary (this week vs previous 7 days)
+/// - Burn-rate projection ("at this rate you'll exceed your budget on the Nth")
+/// - Top spending categories this month
 class InsightsCard extends StatelessWidget {
   const InsightsCard({
     super.key,
@@ -18,23 +20,37 @@ class InsightsCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final now = DateTime.now();
     final monthStart = DateTime(now.year, now.month, 1);
+    final weekStart = DateTime(now.year, now.month, now.day)
+        .subtract(const Duration(days: 6));
+    final prevWeekStart = weekStart.subtract(const Duration(days: 7));
 
-    // This month's expenses (transfers excluded — F4).
-    final monthExpenses = transactions
+    // Transfers excluded (F4).
+    final expenses =
+        transactions.where((t) => t.type == 'EXPENSE').toList();
+
+    final monthExpenses = expenses
         .where((t) =>
-            t.type == 'EXPENSE' &&
             !t.occurredAt.isBefore(monthStart) &&
-            t.occurredAt.isBefore(monthStart.add(const Duration(days: 32))))
+            t.occurredAt.isBefore(DateTime(now.year, now.month + 1, 1)))
         .toList();
 
     if (monthExpenses.isEmpty) {
       return const SizedBox.shrink();
     }
 
+    final thisWeekSpent = expenses
+        .where((t) => !t.occurredAt.isBefore(weekStart))
+        .fold<double>(0, (sum, t) => sum + t.amountMyr);
+
+    final lastWeekSpent = expenses
+        .where((t) =>
+            !t.occurredAt.isBefore(prevWeekStart) &&
+            t.occurredAt.isBefore(weekStart))
+        .fold<double>(0, (sum, t) => sum + t.amountMyr);
+
     final totalSpent =
         monthExpenses.fold<double>(0, (sum, t) => sum + t.amountMyr);
 
-    // Category totals, sorted desc, top 6 shown.
     final byCategory = <String, double>{};
     for (final t in monthExpenses) {
       final cat = t.category ?? 'OTHER';
@@ -45,13 +61,11 @@ class InsightsCard extends StatelessWidget {
     final top = ranked.take(6).toList();
     final maxCategory = top.isEmpty ? 0.0 : top.first.value;
 
-    // Burn rate: average daily spend so far this month.
     final dayOfMonth = now.day;
     final avgPerDay = totalSpent / dayOfMonth;
     final daysInMonth = DateTime(now.year, now.month + 1, 0).day;
     final projectedMonth = avgPerDay * daysInMonth;
 
-    // Budget exhaustion day: when cumulative spend crosses the budget.
     String? exhaustionDay;
     if (dailyBudgetLimit != null && dailyBudgetLimit! > 0 && avgPerDay > 0) {
       final exhaustion = (dailyBudgetLimit! * daysInMonth) / avgPerDay;
@@ -63,29 +77,56 @@ class InsightsCard extends StatelessWidget {
       }
     }
 
+    final weekDiff = thisWeekSpent - lastWeekSpent;
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('This month',
-                style: Theme.of(context).textTheme.titleMedium),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Spending Insights',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                Text(
+                  '7-day: RM ${thisWeekSpent.toStringAsFixed(2)}',
+                  style: Theme.of(context).textTheme.labelMedium,
+                ),
+              ],
+            ),
             const SizedBox(height: 4),
             Text(
-              'RM ${totalSpent.toStringAsFixed(2)} spent · '
+              'This month: RM ${totalSpent.toStringAsFixed(2)} · '
               'RM ${avgPerDay.toStringAsFixed(2)}/day avg · '
               'projected RM ${projectedMonth.toStringAsFixed(2)}',
               style: Theme.of(context).textTheme.bodySmall,
             ),
+            if (lastWeekSpent > 0) ...[
+              const SizedBox(height: 2),
+              Text(
+                weekDiff >= 0
+                    ? 'Weekly trend: +RM ${weekDiff.toStringAsFixed(2)} vs previous 7 days'
+                    : 'Weekly trend: -RM ${weekDiff.abs().toStringAsFixed(2)} vs previous 7 days',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: weekDiff > 0
+                          ? Theme.of(context).colorScheme.error
+                          : Colors.green.shade700,
+                    ),
+              ),
+            ],
             if (exhaustionDay != null) ...[
               const SizedBox(height: 4),
               Text(
-                '⚠ At this rate you\'ll exceed your budget on the '
+                'At this pace, you will exceed your monthly pace on the '
                 '$exhaustionDay${_ordinal(exhaustionDay)}.',
                 style: TextStyle(
                   color: Theme.of(context).colorScheme.error,
                   fontSize: 12,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
             ],

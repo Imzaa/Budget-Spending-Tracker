@@ -110,24 +110,33 @@ device's SQLite and receives uploads.
 4. PowerSync validates the connection and replications. It will provision
    **your-instance-name.powersync.journey.io** (or similar).
 
-### Configure the sync buckets
+### Configure the sync streams
 
-In the PowerSync instance's **sync streams / buckets config**, define buckets for
-our tables, scoped per user. Minimal Phase 0 config:
+In the PowerSync instance's **Sync Streams** config, define the Edition 3 stream
+for our tables, scoped per user:
 
 ```yaml
-bucket_definitions:
+config:
+  edition: 3
+
+streams:
   by_user:
-    parameters: SELECT request.user_id() AS user_id
-    data:
-      - SELECT * FROM profiles WHERE id = bucket.user_id
-      - SELECT * FROM accounts WHERE user_id = bucket.user_id
-      - SELECT * FROM transactions WHERE user_id = bucket.user_id
-      - SELECT * FROM budgets WHERE user_id = bucket.user_id
-      - SELECT * FROM savings_goals WHERE user_id = bucket.user_id
-      - SELECT * FROM receipts WHERE user_id = bucket.user_id
-      - SELECT * FROM merchant_rules WHERE user_id = bucket.user_id
+    auto_subscribe: true
+    queries:
+      - SELECT * FROM profiles WHERE id = auth.user_id()
+      - SELECT * FROM accounts WHERE user_id = auth.user_id()
+      - SELECT * FROM transactions WHERE user_id = auth.user_id()
+      - SELECT * FROM budgets WHERE user_id = auth.user_id()
+      - SELECT * FROM savings_goals WHERE user_id = auth.user_id()
+      - SELECT * FROM receipts WHERE user_id = auth.user_id()
+      - SELECT * FROM merchant_rules WHERE user_id = auth.user_id()
+      - SELECT * FROM devices WHERE user_id = auth.user_id()
+      - SELECT * FROM consents WHERE user_id = auth.user_id()
 ```
+
+> **Note:** Whenever new tables are added to `public`, ensure PowerSync's
+> `powersync_*` replication role has `SELECT` granted on them (handled for
+> existing and future tables by `supabase/migrations/0005_powersync_grants.sql`).
 
 ### Authenticate with Supabase JWTs
 
@@ -193,7 +202,8 @@ Phase 1's first task).
 | `supabase: command not found` after install | Restart terminal; check `C:\supabase-cli` on PATH |
 | `db push` fails on trigger creation | The balance trigger uses plpgsql — ensure the migration ran in full; re-run `supabase db push` |
 | PowerSync connection test fails | Use the **service_role** key, not the anon key; ensure SSL mode required |
-| App connects but no data syncs | Buckets config missing the `by_user` definition; check PowerSync dashboard's replication status |
+| App connects but no data syncs | Sync Streams config missing the `by_user` definition; check PowerSync dashboard's replication status |
+| PowerSync Sync Streams validation fails with `permission denied` | PowerSync's `powersync_*` role needs `SELECT` granted on newly added tables (handled by `0005_powersync_grants.sql`) |
 | Web build errors on SQLite | Use `--wasm` flag or test on Android emulator |
 | Gemini function 500 `gemini_api_key_not_configured` | Re-run `supabase secrets set GEMINI_API_KEY=...` and redeploy |
 
