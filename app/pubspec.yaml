@@ -1,0 +1,35 @@
+name: budget_tracking
+description: "Personal budget & spending tracker for Malaysia (MYR)."
+publish_to: "none"
+
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # Material widgets (replaces deprecated flutter/material.dart)
+  material_ui: ^1.12.0
+
+  # Offline-first sync to Supabase Postgres (see ../README.md)
+  powersync: ^2.0.0
+  supabase_flutter: ^2.0.0
+
+  # Navigation
+  go_router: ^16.0.0
+
+  # Utilities
+  path_provider: ^2.1.0
+  intl: ^0.20.0
+  cupertino_icons: ^1.0.8
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

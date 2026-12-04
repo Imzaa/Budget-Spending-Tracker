@@ -1,0 +1,14 @@
+# Supabase
+supabase/.branches
+supabase/.temp
+
+# Flutter app
+app/.dart_tool/
+app/.flutter-plugins*
+app/build/
+app/lib/config.dart
+app/.widget_preview/
+
+# OS
+.DS_Store
+Thumbs.db
