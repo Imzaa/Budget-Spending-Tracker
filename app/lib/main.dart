@@ -10,6 +10,7 @@ import 'auth/auth_screens.dart';
 import 'config.dart';
 import 'data/budget_repository.dart';
 import 'data/db_scope.dart';
+import 'design/app_theme.dart';
 import 'powersync/db.dart';
 import 'screens/auto_capture_screen.dart';
 import 'screens/devices_screen.dart';
@@ -24,6 +25,7 @@ import 'services/emv_qr_parser.dart';
 import 'services/notification_alert_service.dart';
 import 'services/notification_capture_service.dart';
 import 'services/share_receiver.dart';
+import 'widgets/app_navigation.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -44,79 +46,87 @@ final goRouter = GoRouter(
   navigatorKey: _rootNavigatorKey,
   routes: [
     StatefulShellRoute.indexedStack(
-      builder: (context, state, shell) => AppShell(shell: shell),
+      builder: (context, state, shell) => ModernAppShell(shell: shell),
       branches: [
-        StatefulShellBranch(routes: [
-          GoRoute(
-            path: '/',
-            name: 'home',
-            builder: (context, state) => const HomeScreen(),
-            routes: [
-              GoRoute(
-                path: 'scan',
-                name: 'scan',
-                builder: (context, state) => const ScanScreen(),
-                routes: [
-                  GoRoute(
-                    path: 'qr',
-                    name: 'qr-scanner',
-                    builder: (context, state) => const QrScannerScreen(),
-                    routes: [
-                      GoRoute(
-                        path: 'result',
-                        name: 'qr-result',
-                        builder: (context, state) {
-                          final data = state.extra as EmvQrData?;
-                          return data == null
-                              ? const QrScannerScreen()
-                              : QrResultScreen(data: data);
-                        },
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ]),
-        StatefulShellBranch(routes: [
-          GoRoute(
-            path: '/transactions',
-            name: 'transactions',
-            builder: (context, state) => const TransactionsScreen(),
-          ),
-        ]),
-        StatefulShellBranch(routes: [
-          GoRoute(
-            path: '/goals',
-            name: 'goals',
-            builder: (context, state) => const GoalsScreen(),
-          ),
-        ]),
-        StatefulShellBranch(routes: [
-          GoRoute(
-            path: '/settings',
-            name: 'settings',
-            builder: (context, state) => const SettingsScreen(),
-            routes: [
-              GoRoute(
-                path: 'import',
-                name: 'import',
-                builder: (context, state) => const StatementImportScreen(),
-              ),
-              GoRoute(
-                path: 'auto-capture',
-                name: 'auto-capture',
-                builder: (context, state) => const AutoCaptureScreen(),
-              ),
-              GoRoute(
-                path: 'devices',
-                name: 'devices',
-                builder: (context, state) => const DevicesScreen(),
-              ),
-            ],
-          ),
-        ]),
+        StatefulShellBranch(
+          routes: [
+            GoRoute(
+              path: '/',
+              name: 'home',
+              builder: (context, state) => const HomeScreen(),
+              routes: [
+                GoRoute(
+                  path: 'scan',
+                  name: 'scan',
+                  builder: (context, state) => const ScanScreen(),
+                  routes: [
+                    GoRoute(
+                      path: 'qr',
+                      name: 'qr-scanner',
+                      builder: (context, state) => const QrScannerScreen(),
+                      routes: [
+                        GoRoute(
+                          path: 'result',
+                          name: 'qr-result',
+                          builder: (context, state) {
+                            final data = state.extra as EmvQrData?;
+                            return data == null
+                                ? const QrScannerScreen()
+                                : QrResultScreen(data: data);
+                          },
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        ),
+        StatefulShellBranch(
+          routes: [
+            GoRoute(
+              path: '/transactions',
+              name: 'transactions',
+              builder: (context, state) => const TransactionsScreen(),
+            ),
+          ],
+        ),
+        StatefulShellBranch(
+          routes: [
+            GoRoute(
+              path: '/goals',
+              name: 'goals',
+              builder: (context, state) => const GoalsScreen(),
+            ),
+          ],
+        ),
+        StatefulShellBranch(
+          routes: [
+            GoRoute(
+              path: '/settings',
+              name: 'settings',
+              builder: (context, state) => const SettingsScreen(),
+              routes: [
+                GoRoute(
+                  path: 'import',
+                  name: 'import',
+                  builder: (context, state) => const StatementImportScreen(),
+                ),
+                GoRoute(
+                  path: 'auto-capture',
+                  name: 'auto-capture',
+                  builder: (context, state) => const AutoCaptureScreen(),
+                ),
+                GoRoute(
+                  path: 'devices',
+                  name: 'devices',
+                  builder: (context, state) => const DevicesScreen(),
+                ),
+              ],
+            ),
+          ],
+        ),
       ],
     ),
   ],
@@ -137,7 +147,9 @@ class _BudgetTrackingAppState extends State<BudgetTrackingApp>
   StreamSubscription<SyncStatus>? _syncStatusSub;
   final ShareReceiver _shareReceiver = ShareReceiver();
   StreamSubscription<String>? _shareSub;
-  final ValueNotifier<String?> _syncErrorNotifier = ValueNotifier<String?>(null);
+  final ValueNotifier<String?> _syncErrorNotifier = ValueNotifier<String?>(
+    null,
+  );
 
   bool _ready = false;
   bool _busy = false;
@@ -291,8 +303,9 @@ class _BudgetTrackingAppState extends State<BudgetTrackingApp>
     }
     try {
       final bytes = await File(path).readAsBytes();
-      final mimeType =
-          path.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
+      final mimeType = path.toLowerCase().endsWith('.png')
+          ? 'image/png'
+          : 'image/jpeg';
       if (!context.mounted) return;
       await handleSharedReceipt(context, repo, bytes, mimeType);
     } catch (e) {
@@ -304,7 +317,8 @@ class _BudgetTrackingAppState extends State<BudgetTrackingApp>
   Widget build(BuildContext context) {
     return MaterialApp.router(
       title: 'Budget Tracking',
-      theme: ThemeData(colorSchemeSeed: Colors.green, useMaterial3: true),
+      debugShowCheckedModeBanner: false,
+      theme: buildAppTheme(),
       routerConfig: goRouter,
       builder: (context, child) {
         if (!_ready) return const AuthGate();
@@ -351,46 +365,6 @@ class _BudgetTrackingAppState extends State<BudgetTrackingApp>
           child: child,
         );
       },
-    );
-  }
-}
-
-class AppShell extends StatelessWidget {
-  const AppShell({super.key, required this.shell});
-
-  final StatefulNavigationShell shell;
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: shell,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: shell.currentIndex,
-        onDestinationSelected: (i) =>
-            shell.goBranch(i, initialLocation: i == shell.currentIndex),
-        destinations: const [
-          NavigationDestination(
-              icon: Icon(Icons.home_outlined),
-              selectedIcon: Icon(Icons.home),
-              label: 'Home'),
-          NavigationDestination(
-              icon: Icon(Icons.receipt_long_outlined),
-              selectedIcon: Icon(Icons.receipt_long),
-              label: 'Transactions'),
-          NavigationDestination(
-              icon: Icon(Icons.flag_outlined),
-              selectedIcon: Icon(Icons.flag),
-              label: 'Goals'),
-          NavigationDestination(
-              icon: Icon(Icons.settings_outlined),
-              selectedIcon: Icon(Icons.settings),
-              label: 'Settings'),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () => context.pushNamed('scan'),
-        child: const Icon(Icons.document_scanner),
-      ),
     );
   }
 }
