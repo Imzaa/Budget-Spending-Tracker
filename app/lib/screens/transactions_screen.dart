@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/db_scope.dart';
 import '../data/models.dart';
+import '../design/app_theme.dart';
+import '../widgets/design_components.dart';
 import '../services/transfer_matcher.dart';
 import 'transaction_form_screen.dart';
 
@@ -30,9 +32,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   Widget build(BuildContext context) {
     final repo = DatabaseScope.maybeOf(context);
     if (repo == null) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
-      );
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
     return Scaffold(
@@ -48,11 +48,21 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
       ),
       body: Column(
         children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(24, 0, 24, 16),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'Your money trail, all in one place.',
+                style: TextStyle(color: AppColors.muted, fontSize: 12),
+              ),
+            ),
+          ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
             child: TextField(
               controller: _searchCtrl,
-                            decoration: InputDecoration(
+              decoration: InputDecoration(
                 hintText: 'Search merchant, category, ref...',
                 prefixIcon: const Icon(Icons.search),
                 suffixIcon: _query.isNotEmpty
@@ -64,7 +74,6 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                         },
                       )
                     : null,
-                border: const OutlineInputBorder(),
                 isDense: true,
               ),
               onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
@@ -74,17 +83,18 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             child: Row(
-              children: ['ALL', 'EXPENSE', 'INCOME', 'TRANSFER', 'PENDING']
-                  .map((f) {
-                return Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: ChoiceChip(
-                    label: Text(f[0] + f.substring(1).toLowerCase()),
-                    selected: _filter == f,
-                    onSelected: (_) => setState(() => _filter = f),
-                  ),
-                );
-              }).toList(),
+              children: ['ALL', 'EXPENSE', 'INCOME', 'TRANSFER', 'PENDING'].map(
+                (f) {
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text(f[0] + f.substring(1).toLowerCase()),
+                      selected: _filter == f,
+                      onSelected: (_) => setState(() => _filter = f),
+                    ),
+                  );
+                },
+              ).toList(),
             ),
           ),
           Expanded(
@@ -97,14 +107,16 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                   stream: repo.watchTransactions(limit: 300),
                   builder: (context, txSnap) {
                     final all = txSnap.data ?? const <TransactionModel>[];
-                    final transferPairs =
-                        TransferMatcher.findUnlinkedPairs(all, accounts);
+                    final transferPairs = TransferMatcher.findUnlinkedPairs(
+                      all,
+                      accounts,
+                    );
 
                     final filteredByType = _filter == 'ALL'
                         ? all
                         : _filter == 'PENDING'
-                            ? all.where((t) => t.isPendingReview).toList()
-                            : all.where((t) => t.type == _filter).toList();
+                        ? all.where((t) => t.isPendingReview).toList()
+                        : all.where((t) => t.type == _filter).toList();
 
                     final items = _query.isEmpty
                         ? filteredByType
@@ -120,24 +132,22 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 
                     if (items.isEmpty && transferPairs.isEmpty) {
                       return Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.receipt_long_outlined, size: 48),
-                            const SizedBox(height: 12),
-                            Text(
-                              _filter == 'ALL'
-                                  ? 'No matching transactions'
-                                  : 'No ${_filter.toLowerCase()} transactions',
-                            ),
-                            const SizedBox(height: 12),
-                            FilledButton.tonalIcon(
+                        child: SingleChildScrollView(
+                          child: FriendlyEmptyState(
+                            icon: Icons.swap_vert_rounded,
+                            title: _query.isNotEmpty
+                                ? 'Nothing matches just yet'
+                                : 'Make your first money move',
+                            message: _query.isNotEmpty
+                                ? 'Try a different merchant, category or reference.'
+                                : 'A coffee, a payday, a little transfer. Give every ringgit a place in your story.',
+                            action: FilledButton.icon(
                               onPressed: () =>
                                   openTransactionForm(context, repo: repo),
-                              icon: const Icon(Icons.add),
+                              icon: const Icon(Icons.add, size: 18),
                               label: const Text('Add manually'),
                             ),
-                          ],
+                          ),
                         ),
                       );
                     }
@@ -165,8 +175,9 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                   const SizedBox(height: 4),
                                   Text(
                                     '${transferPairs.first.reason} — exclude from spending?',
-                                    style:
-                                        Theme.of(context).textTheme.bodySmall,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall,
                                   ),
                                   const SizedBox(height: 8),
                                   Align(
@@ -174,8 +185,8 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                     child: FilledButton.tonalIcon(
                                       onPressed: () =>
                                           repo.convertPairToTransfer(
-                                        transferPairs.first,
-                                      ),
+                                            transferPairs.first,
+                                          ),
                                       icon: const Icon(
                                         Icons.swap_horiz,
                                         size: 18,
@@ -206,6 +217,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                 ].join(' · ');
 
                           return Card(
+                            margin: const EdgeInsets.only(bottom: 10),
                             child: ListTile(
                               onTap: () => openTransactionForm(
                                 context,
@@ -218,8 +230,8 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                   tx.type == 'TRANSFER'
                                       ? Icons.swap_horiz
                                       : tx.type == 'INCOME'
-                                          ? Icons.arrow_downward
-                                          : Icons.arrow_upward,
+                                      ? Icons.arrow_downward
+                                      : Icons.arrow_upward,
                                 ),
                               ),
                               title: Text(
@@ -236,20 +248,24 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Text(
-                                    '${tx.type == 'EXPENSE' ? '-' : tx.type == 'INCOME' ? '+' : ''}${_rmFormat.format(tx.amountMyr)}',
+                                    '${tx.type == 'EXPENSE'
+                                        ? '-'
+                                        : tx.type == 'INCOME'
+                                        ? '+'
+                                        : ''}${_rmFormat.format(tx.amountMyr)}',
                                     style: Theme.of(context)
                                         .textTheme
                                         .titleSmall
                                         ?.copyWith(
                                           color: tx.type == 'EXPENSE'
                                               ? Theme.of(context)
-                                                  .colorScheme
-                                                  .error
+                                                    .colorScheme
+                                                    .error
                                               : tx.type == 'INCOME'
-                                                  ? Colors.green.shade700
-                                                  : Theme.of(context)
-                                                      .colorScheme
-                                                      .primary,
+                                              ? Colors.green.shade700
+                                              : Theme.of(context)
+                                                    .colorScheme
+                                                    .primary,
                                           fontWeight: FontWeight.bold,
                                         ),
                                   ),
@@ -264,7 +280,8 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                         context: context,
                                         builder: (ctx) => AlertDialog(
                                           title: const Text(
-                                              'Delete transaction?'),
+                                            'Delete transaction?',
+                                          ),
                                           content: const Text(
                                             'Account balances will be adjusted automatically.',
                                           ),

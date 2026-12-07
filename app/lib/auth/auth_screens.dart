@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../widgets/design_components.dart';
+
 /// Sign-in screen. Shown until a Supabase session exists.
 ///
 /// Typing-bug note: this screen deliberately uses ONE set of
@@ -83,12 +85,15 @@ class _LoginScreenState extends State<LoginScreen> {
       _info = null;
     });
     try {
-      await Supabase.instance.client.auth
-          .resend(type: OtpType.signup, email: email);
+      await Supabase.instance.client.auth.resend(
+        type: OtpType.signup,
+        email: email,
+      );
       if (!mounted) return;
       setState(() {
         _resendAvailableAt = DateTime.now().add(const Duration(seconds: 60));
-        _info = 'Confirmation email resent to $email. Check your inbox '
+        _info =
+            'Confirmation email resent to $email. Check your inbox '
             '(and spam folder).';
       });
     } on AuthApiException catch (e) {
@@ -108,7 +113,7 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      body: SafeArea(
+      body: AuthLayout(
         child: Center(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(24),
@@ -120,19 +125,19 @@ class _LoginScreenState extends State<LoginScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Icon(Icons.savings_outlined,
-                        size: 64, color: theme.colorScheme.primary),
+                    const Center(child: BudgetMark(size: 58)),
                     const SizedBox(height: 12),
                     Text(
-                      'Budget Tracking',
+                      'Your money. Your move.',
                       style: theme.textTheme.headlineMedium,
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 4),
                     Text(
                       'Sign in to continue',
-                      style: theme.textTheme.bodyMedium
-                          ?.copyWith(color: theme.colorScheme.outline),
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.outline,
+                      ),
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 32),
@@ -185,8 +190,10 @@ class _LoginScreenState extends State<LoginScreen> {
                             ? null
                             : _resendConfirmation,
                         child: _isResendCoolingDown
-                            ? Text('Resend available in '
-                                '${_resendAvailableAt!.difference(DateTime.now()).inSeconds + 1}s')
+                            ? Text(
+                                'Resend available in '
+                                '${_resendAvailableAt!.difference(DateTime.now()).inSeconds + 1}s',
+                              )
                             : const Text('Resend confirmation email'),
                       ),
                       const SizedBox(height: 12),
@@ -194,13 +201,13 @@ class _LoginScreenState extends State<LoginScreen> {
                     FilledButton(
                       onPressed: _busy ? null : _submit,
                       style: FilledButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 16)),
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                      ),
                       child: _busy
                           ? const SizedBox(
                               width: 20,
                               height: 20,
-                              child:
-                                  CircularProgressIndicator(strokeWidth: 2),
+                              child: CircularProgressIndicator(strokeWidth: 2),
                             )
                           : const Text('Sign in'),
                     ),
@@ -268,14 +275,18 @@ class _RegisterScreenState extends State<RegisterScreen> {
       if (response.session == null) {
         // Supabase returns 200 + empty identities when the email is
         // already registered under confirmation flow.
-        final alreadyExists = response.user != null &&
+        final alreadyExists =
+            response.user != null &&
             (response.user!.identities?.isEmpty ?? false);
         if (alreadyExists) {
-          setState(() => _error =
-              'An account with this email already exists. Sign in instead.');
+          setState(
+            () => _error =
+                'An account with this email already exists. Sign in instead.',
+          );
         } else {
           setState(() {
-            _info = 'Account created. Open the confirmation link we emailed '
+            _info =
+                'Account created. Open the confirmation link we emailed '
                 'to $email, then sign in.';
           });
         }
@@ -294,7 +305,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      body: SafeArea(
+      body: AuthLayout(
         child: Center(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(24),
@@ -306,8 +317,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Icon(Icons.savings_outlined,
-                        size: 64, color: theme.colorScheme.primary),
+                    const Center(child: BudgetMark(size: 58)),
                     const SizedBox(height: 12),
                     Text(
                       'Create your account',
@@ -373,22 +383,20 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     FilledButton(
                       onPressed: _busy ? null : _submit,
                       style: FilledButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 16)),
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                      ),
                       child: _busy
                           ? const SizedBox(
                               width: 20,
                               height: 20,
-                              child:
-                                  CircularProgressIndicator(strokeWidth: 2),
+                              child: CircularProgressIndicator(strokeWidth: 2),
                             )
                           : const Text('Create account'),
                     ),
                     const SizedBox(height: 16),
                     TextButton(
-                      onPressed:
-                          _busy ? null : widget.onSwitchToLogin,
-                      child: const Text(
-                          'Already have an account? Sign in'),
+                      onPressed: _busy ? null : widget.onSwitchToLogin,
+                      child: const Text('Already have an account? Sign in'),
                     ),
                   ],
                 ),
@@ -439,7 +447,6 @@ InputDecoration _decoration(
     labelText: label,
     prefixIcon: Icon(icon),
     suffixIcon: suffix,
-    border: const OutlineInputBorder(),
   );
 }
 
@@ -455,9 +462,7 @@ class _MessageBanner extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: isError
-            ? scheme.errorContainer
-            : scheme.secondaryContainer,
+        color: isError ? scheme.errorContainer : scheme.secondaryContainer,
         borderRadius: BorderRadius.circular(8),
       ),
       child: Row(
@@ -465,7 +470,9 @@ class _MessageBanner extends StatelessWidget {
         children: [
           Icon(
             isError ? Icons.error_outline : Icons.info_outline,
-            color: isError ? scheme.onErrorContainer : scheme.onSecondaryContainer,
+            color: isError
+                ? scheme.onErrorContainer
+                : scheme.onSecondaryContainer,
             size: 20,
           ),
           const SizedBox(width: 8),

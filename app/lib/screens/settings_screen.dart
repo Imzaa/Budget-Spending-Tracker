@@ -6,6 +6,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../data/budget_repository.dart';
 import '../data/db_scope.dart';
 import '../data/models.dart';
+import '../design/app_theme.dart';
+import '../design/app_motion.dart';
 import '../services/data_export.dart';
 import '../services/device_service.dart';
 import '../services/recurring_detector.dart';
@@ -88,20 +90,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
         children: [
-          Card(
-            child: ListTile(
-              leading: const CircleAvatar(child: Icon(Icons.person_outline)),
-              title: Text(
-                (user?.userMetadata?['display_name'] as String?)?.isNotEmpty ==
-                        true
-                    ? user!.userMetadata!['display_name'] as String
-                    : 'Signed-in Account',
-              ),
-              subtitle: Text(user?.email ?? ''),
-              trailing: OutlinedButton.icon(
-                onPressed: () => Supabase.instance.client.auth.signOut(),
-                icon: const Icon(Icons.logout, size: 18),
-                label: const Text('Sign out'),
+          Reveal(
+            child: Card(
+              color: AppColors.ink,
+              child: ListTile(
+                contentPadding: const EdgeInsets.all(20),
+                leading: const CircleAvatar(
+                  backgroundColor: AppColors.lime,
+                  child: Icon(Icons.person_outline, color: AppColors.ink),
+                ),
+                title: Text(
+                  (user?.userMetadata?['display_name'] as String?)
+                              ?.isNotEmpty ==
+                          true
+                      ? user!.userMetadata!['display_name'] as String
+                      : 'Your account',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                subtitle: Text(
+                  user?.email ?? '',
+                  style: const TextStyle(
+                    color: Color(0xFFB7C5B8),
+                    fontSize: 11,
+                  ),
+                ),
+                trailing: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.lime,
+                    side: const BorderSide(color: Color(0xFF53634F)),
+                  ),
+                  onPressed: () => Supabase.instance.client.auth.signOut(),
+                  icon: const Icon(Icons.logout, size: 18),
+                  label: const Text('Sign out'),
+                ),
               ),
             ),
           ),
@@ -122,8 +147,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     : 'Sync Issue (Offline-First Mode Active)',
               ),
               subtitle: Text(
-                syncError ??
-                    'Changes save locally first and sync automatically across devices.',
+                syncError ?? 'Changes save locally first and sync automatically across devices.',
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -203,7 +227,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   subtitle: const Text(
                     'PDPA data portability — accounts, transactions, goals',
                   ),
-                  onTap: repo == null ? null : () => exportAllData(context, repo),
+                  onTap: repo == null
+                      ? null
+                      : () => exportAllData(context, repo),
                 ),
                 const Divider(height: 1),
                 ListTile(
@@ -237,8 +263,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             StreamBuilder<List<TransactionModel>>(
               stream: repo.watchTransactions(limit: 500),
               builder: (context, snap) {
-                final recurring =
-                    detectRecurringPayments(snap.data ?? const []);
+                final recurring = detectRecurringPayments(
+                  snap.data ?? const [],
+                );
                 if (recurring.isEmpty) {
                   return const Card(
                     child: ListTile(
@@ -263,9 +290,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                         trailing: Text(
                           _rmFormat.format(r.medianAmountMyr),
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleSmall
+                          style: Theme.of(context).textTheme.titleSmall
                               ?.copyWith(fontWeight: FontWeight.bold),
                         ),
                       ),
@@ -336,9 +361,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           children: [
                             Text(
                               _rmFormat.format(acc.currentBalance),
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .titleSmall
+                              style: Theme.of(context).textTheme.titleSmall
                                   ?.copyWith(fontWeight: FontWeight.bold),
                             ),
                             IconButton(

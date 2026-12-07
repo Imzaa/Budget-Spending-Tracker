@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/budget_repository.dart';
 import '../data/db_scope.dart';
 import '../data/models.dart';
+import '../widgets/design_components.dart';
 import '../services/notification_alert_service.dart';
 
 final _rmFormat = NumberFormat.currency(locale: 'ms_MY', symbol: 'RM ');
@@ -17,20 +18,21 @@ class GoalsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final repo = DatabaseScope.maybeOf(context);
     if (repo == null) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
-      );
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
     return DefaultTabController(
       length: 2,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Goals & Category Budgets'),
+          title: const Text('Goals & budgets'),
           bottom: const TabBar(
             tabs: [
               Tab(text: 'Savings Goals', icon: Icon(Icons.flag_outlined)),
-              Tab(text: 'Category Budgets', icon: Icon(Icons.pie_chart_outline)),
+              Tab(
+                text: 'Category Budgets',
+                icon: Icon(Icons.pie_chart_outline),
+              ),
             ],
           ),
         ),
@@ -64,38 +66,24 @@ class _SavingsGoalsTab extends StatelessWidget {
               final goals = goalSnap.data ?? const <SavingsGoalModel>[];
               if (goals.isEmpty) {
                 return Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.flag_outlined, size: 52),
-                        const SizedBox(height: 12),
-                        Text(
-                          'No savings goals yet',
-                          style: Theme.of(context).textTheme.titleMedium,
+                  child: SingleChildScrollView(
+                    child: FriendlyEmptyState(
+                      icon: Icons.flag_outlined,
+                      title: 'Big plans start small.',
+                      message: 'The trip. The new laptop. Your peace-of-mind fund. Pick something worth saving for.',
+                      action: FilledButton.icon(
+                        onPressed: () => showDialog<void>(
+                          context: context,
+                          builder: (_) =>
+                              _GoalDialog(repo: repo, accounts: accounts),
                         ),
-                        const SizedBox(height: 6),
-                        const Text(
-                          'Create a target (Emergency Fund, Travel, Gadget) and optionally link a savings account so transfers automatically count toward it.',
-                          textAlign: TextAlign.center,
-                        ),
-                        const SizedBox(height: 16),
-                        FilledButton.icon(
-                          onPressed: () => showDialog<void>(
-                            context: context,
-                            builder: (_) =>
-                                _GoalDialog(repo: repo, accounts: accounts),
-                          ),
-                          icon: const Icon(Icons.add),
-                          label: const Text('Create Savings Goal'),
-                        ),
-                      ],
+                        icon: const Icon(Icons.add, size: 18),
+                        label: const Text('Create Savings Goal'),
+                      ),
                     ),
                   ),
                 );
               }
-
               return ListView.separated(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
                 itemCount: goals.length + 1,
@@ -132,9 +120,7 @@ class _SavingsGoalsTab extends StatelessWidget {
                               Expanded(
                                 child: Text(
                                   goal.name,
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .titleMedium
+                                  style: Theme.of(context).textTheme.titleMedium
                                       ?.copyWith(fontWeight: FontWeight.bold),
                                 ),
                               ),
@@ -152,7 +138,10 @@ class _SavingsGoalsTab extends StatelessWidget {
                               ),
                               IconButton(
                                 tooltip: 'Delete',
-                                icon: const Icon(Icons.delete_outline, size: 20),
+                                icon: const Icon(
+                                  Icons.delete_outline,
+                                  size: 20,
+                                ),
                                 onPressed: () =>
                                     repo.softDeleteSavingsGoal(goal.id),
                               ),
@@ -168,9 +157,7 @@ class _SavingsGoalsTab extends StatelessWidget {
                               ),
                               Text(
                                 '$pct%',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .titleSmall
+                                style: Theme.of(context).textTheme.titleSmall
                                     ?.copyWith(fontWeight: FontWeight.bold),
                               ),
                             ],
@@ -188,17 +175,23 @@ class _SavingsGoalsTab extends StatelessWidget {
                             children: [
                               if (pct >= 100)
                                 Chip(
-                                  avatar: const Icon(Icons.emoji_events, size: 16),
+                                  avatar: const Icon(
+                                    Icons.emoji_events,
+                                    size: 16,
+                                  ),
                                   label: const Text('Goal reached!'),
-                                  backgroundColor:
-                                      Colors.green.withValues(alpha: 0.15),
+                                  backgroundColor: Colors.green.withValues(
+                                    alpha: 0.15,
+                                  ),
                                   side: BorderSide.none,
                                   visualDensity: VisualDensity.compact,
                                 )
                               else if (pct >= 50)
                                 Chip(
                                   label: Text(
-                                    pct >= 75 ? '75%+ milestone' : '50%+ milestone',
+                                    pct >= 75
+                                        ? '75%+ milestone'
+                                        : '50%+ milestone',
                                   ),
                                   visualDensity: VisualDensity.compact,
                                 ),
@@ -268,45 +261,33 @@ class _CategoryBudgetsTab extends StatelessWidget {
           stream: repo.watchTransactions(limit: 300),
           builder: (context, txSnap) {
             final monthExpenses = (txSnap.data ?? const <TransactionModel>[])
-                .where((t) =>
-                    t.type == 'EXPENSE' &&
-                    t.occurredAt.year == now.year &&
-                    t.occurredAt.month == now.month)
+                .where(
+                  (t) =>
+                      t.type == 'EXPENSE' &&
+                      t.occurredAt.year == now.year &&
+                      t.occurredAt.month == now.month,
+                )
                 .toList();
 
             if (budgets.isEmpty) {
               return Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.pie_chart_outline, size: 52),
-                      const SizedBox(height: 12),
-                      Text(
-                        'No monthly category budgets',
-                        style: Theme.of(context).textTheme.titleMedium,
+                child: SingleChildScrollView(
+                  child: FriendlyEmptyState(
+                    icon: Icons.donut_large_rounded,
+                    title: 'A plan for every priority.',
+                    message: 'Food, transport, a little retail therapy. Set monthly limits that fit your life.',
+                    action: FilledButton.icon(
+                      onPressed: () => showDialog<void>(
+                        context: context,
+                        builder: (_) => _CategoryBudgetDialog(repo: repo),
                       ),
-                      const SizedBox(height: 6),
-                      const Text(
-                        'Cap monthly spending per category (Food, Transport, Bills, Shopping) and get alerts at 80% & 100%.',
-                        textAlign: TextAlign.center,
-                      ),
-                      const SizedBox(height: 16),
-                      FilledButton.icon(
-                        onPressed: () => showDialog<void>(
-                          context: context,
-                          builder: (_) => _CategoryBudgetDialog(repo: repo),
-                        ),
-                        icon: const Icon(Icons.add),
-                        label: const Text('Add Category Budget'),
-                      ),
-                    ],
+                      icon: const Icon(Icons.add, size: 18),
+                      label: const Text('Add Category Budget'),
+                    ),
                   ),
                 ),
               );
             }
-
             return ListView.separated(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
               itemCount: budgets.length + 1,
@@ -327,17 +308,19 @@ class _CategoryBudgetsTab extends StatelessWidget {
                 }
                 final b = budgets[index - 1];
                 final spent = monthExpenses
-                    .where((t) =>
-                        b.category == null ||
-                        (t.category ?? '').toUpperCase() ==
-                            b.category!.toUpperCase())
+                    .where(
+                      (t) =>
+                          b.category == null ||
+                          (t.category ?? '').toUpperCase() ==
+                              b.category!.toUpperCase(),
+                    )
                     .fold<double>(0, (s, t) => s + t.amountMyr);
                 final ratio = b.limitMyr > 0 ? spent / b.limitMyr : 0.0;
                 final color = ratio >= 1.0
                     ? Theme.of(context).colorScheme.error
                     : ratio >= 0.8
-                        ? Colors.orange.shade700
-                        : Theme.of(context).colorScheme.primary;
+                    ? Colors.orange.shade700
+                    : Theme.of(context).colorScheme.primary;
 
                 return Card(
                   child: Padding(
@@ -350,9 +333,7 @@ class _CategoryBudgetsTab extends StatelessWidget {
                             Expanded(
                               child: Text(
                                 b.category ?? 'Overall Monthly Budget',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .titleMedium
+                                style: Theme.of(context).textTheme.titleMedium
                                     ?.copyWith(fontWeight: FontWeight.bold),
                               ),
                             ),
@@ -457,7 +438,7 @@ class _ContributeDialogState extends State<_ContributeDialog> {
       content: TextField(
         controller: _ctrl,
         autofocus: true,
-                decoration: const InputDecoration(
+        decoration: const InputDecoration(
           labelText: 'Amount (RM)',
           prefixText: 'RM ',
           border: OutlineInputBorder(),
@@ -513,10 +494,9 @@ class _GoalDialogState extends State<_GoalDialog> {
       text: e != null ? e.currentAmountMyr.toStringAsFixed(2) : '0.00',
     );
     _targetDate = e?.targetDate;
-    _linkedAccountId =
-        widget.accounts.any((a) => a.id == e?.linkedAccountId)
-            ? e?.linkedAccountId
-            : null;
+    _linkedAccountId = widget.accounts.any((a) => a.id == e?.linkedAccountId)
+        ? e?.linkedAccountId
+        : null;
   }
 
   @override
@@ -559,7 +539,7 @@ class _GoalDialogState extends State<_GoalDialog> {
           children: [
             TextField(
               controller: _nameCtrl,
-                            decoration: const InputDecoration(
+              decoration: const InputDecoration(
                 labelText: 'Goal Name *',
                 hintText: 'e.g. Emergency Fund, Japan Trip',
                 border: OutlineInputBorder(),
@@ -568,24 +548,26 @@ class _GoalDialogState extends State<_GoalDialog> {
             const SizedBox(height: 12),
             TextField(
               controller: _targetCtrl,
-                            decoration: const InputDecoration(
+              decoration: const InputDecoration(
                 labelText: 'Target Amount (RM) *',
                 prefixText: 'RM ',
                 border: OutlineInputBorder(),
               ),
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: _currentCtrl,
-                            decoration: const InputDecoration(
+              decoration: const InputDecoration(
                 labelText: 'Saved So Far (RM)',
                 prefixText: 'RM ',
                 border: OutlineInputBorder(),
               ),
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
             ),
             const SizedBox(height: 12),
             ListTile(
@@ -601,7 +583,8 @@ class _GoalDialogState extends State<_GoalDialog> {
                 onPressed: () async {
                   final picked = await showDatePicker(
                     context: context,
-                    initialDate: _targetDate ??
+                    initialDate:
+                        _targetDate ??
                         DateTime.now().add(const Duration(days: 90)),
                     firstDate: DateTime.now(),
                     lastDate: DateTime(2040),
@@ -729,10 +712,7 @@ class _CategoryBudgetDialogState extends State<_CategoryBudgetDialog> {
               ...kTransactionCategories
                   .where((c) => c != 'TRANSFER' && c != 'SALARY')
                   .map(
-                    (c) => DropdownMenuItem<String?>(
-                      value: c,
-                      child: Text(c),
-                    ),
+                    (c) => DropdownMenuItem<String?>(value: c, child: Text(c)),
                   ),
             ],
             onChanged: (v) => setState(() => _category = v),
@@ -740,7 +720,7 @@ class _CategoryBudgetDialogState extends State<_CategoryBudgetDialog> {
           const SizedBox(height: 12),
           TextField(
             controller: _limitCtrl,
-                        decoration: const InputDecoration(
+            decoration: const InputDecoration(
               labelText: 'Monthly Limit (RM)',
               prefixText: 'RM ',
               border: OutlineInputBorder(),
